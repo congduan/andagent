@@ -149,6 +149,26 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.AndAgent" />
 
+        <!-- R234: Standalone Lume Playground WebView container (isolated from MainActivity/AgentBridge). -->
+        <activity
+            android:name=".lume.LumePlaygroundActivity"
+            android:exported="true"
+            android:label="Lume Playground"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.AndAgent"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="com.dc.andagent.action.LUME_PLAYGROUND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lume" android:host="playground" />
+            </intent-filter>
+        </activity>
+
         <receiver android:name=".cron.CronReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

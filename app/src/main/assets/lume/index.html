@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Lume Playground</title>
+  <link rel="stylesheet" href="playground.css">
+  <script defer src="prelude.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="runtime.js"></script>
+  <script defer src="sources.js"></script>
+  <script defer src="touch-math.js"></script>
+  <script>window.LUME_APPS = {};</script>
+  <!-- LUME_APPS_START -->
+  <script defer src="apps/abc123.js"></script>
+  <script defer src="apps/adc_meter.js"></script>
+  <script defer src="apps/ai_chat.js"></script>
+  <script defer src="apps/app_manager.js"></script>
+  <script defer src="apps/archive_view.js"></script>
+  <script defer src="apps/async_demo.js"></script>
+  <script defer src="apps/aurora_clock.js"></script>
+  <script defer src="apps/ble_uart.js"></script>
+  <script defer src="apps/calculator.js"></script>
+  <script defer src="apps/clock.js"></script>
+  <script defer src="apps/clock_round.js"></script>
+  <script defer src="apps/color_demo.js"></script>
+  <script defer src="apps/compass.js"></script>
+  <script defer src="apps/control_center.js"></script>
+  <script defer src="apps/controls_demo.js"></script>
+  <script defer src="apps/counter.js"></script>
+  <script defer src="apps/crypto_check.js"></script>
+  <script defer src="apps/dashboard.js"></script>
+  <script defer src="apps/dashboard_round.js"></script>
+  <script defer src="apps/device_monitor.js"></script>
+  <script defer src="apps/files.js"></script>
+  <script defer src="apps/fishtank.js"></script>
+  <script defer src="apps/fitness.js"></script>
+  <script defer src="apps/flapdot.js"></script>
+  <script defer src="apps/frogger.js"></script>
+  <script defer src="apps/game_of_life.js"></script>
+  <script defer src="apps/games_2048.js"></script>
+  <script defer src="apps/games_breakout.js"></script>
+  <script defer src="apps/games_snake.js"></script>
+  <script defer src="apps/games_tetris.js"></script>
+  <script defer src="apps/gestures.js"></script>
+  <script defer src="apps/golf.js"></script>
+  <script defer src="apps/gravity_ball.js"></script>
+  <script defer src="apps/heart_curve.js"></script>
+  <script defer src="apps/hr_monitor.js"></script>
+  <script defer src="apps/image_gallery.js"></script>
+  <script defer src="apps/img_view.js"></script>
+  <script defer src="apps/imu_poll.js"></script>
+  <script defer src="apps/invaders.js"></script>
+  <script defer src="apps/ipod_music.js"></script>
+  <script defer src="apps/keyboard_demo.js"></script>
+  <script defer src="apps/launcher_grid.js"></script>
+  <script defer src="apps/lcd_dual.js"></script>
+  <script defer src="apps/luna.js"></script>
+  <script defer src="apps/mario.js"></script>
+  <script defer src="apps/memory.js"></script>
+  <script defer src="apps/minesweeper.js"></script>
+  <script defer src="apps/minigolf.js"></script>
+  <script defer src="apps/mochi.js"></script>
+  <script defer src="apps/music_player.js"></script>
+  <script defer src="apps/particles.js"></script>
+  <script defer src="apps/pet.js"></script>
+  <script defer src="apps/piano.js"></script>
+  <script defer src="apps/plasma.js"></script>
+  <script defer src="apps/power_demo.js"></script>
+  <script defer src="apps/raycast.js"></script>
+  <script defer src="apps/scroller.js"></script>
+  <script defer src="apps/settings.js"></script>
+  <script defer src="apps/shell_demo.js"></script>
+  <script defer src="apps/simon.js"></script>
+  <script defer src="apps/skycombat.js"></script>
+  <script defer src="apps/skyfire.js"></script>
+  <script defer src="apps/sokoban.js"></script>
+  <script defer src="apps/sparkline_demo.js"></script>
+  <script defer src="apps/spectrum.js"></script>
+  <script defer src="apps/spectrum_music.js"></script>
+  <script defer src="apps/speedometer.js"></script>
+  <script defer src="apps/storybook.js"></script>
+  <script defer src="apps/svg_icon.js"></script>
+  <script defer src="apps/timer_kit.js"></script>
+  <script defer src="apps/typewriter.js"></script>
+  <script defer src="apps/vec_demo.js"></script>
+  <script defer src="apps/voice_assistant.js"></script>
+  <script defer src="apps/watchface.js"></script>
+  <script defer src="apps/weather.js"></script>
+  <script defer src="apps/web_config.js"></script>
+  <script defer src="apps/wordle.js"></script>
+  <script defer src="apps/wordring.js"></script>
+  <script defer src="apps/ws_echo.js"></script>
+  <!-- LUME_APPS_END -->
+  <script defer src="page-mobile.js"></script>
+</head>
+<body>
+  <header class="mobile-header">
+    <div class="header-row">
+      <div class="brand-wrap">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <div class="title-stack">
+          <h1 id="app-title">Counter</h1>
+          <span id="bridge-badge" class="bridge-badge" hidden></span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="restart" class="icon-btn" data-en="Restart" data-zh="重启">Restart</button>
+        <button type="button" id="lang-toggle" class="icon-btn" aria-label="Switch language">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="mobile-shell">
+    <section class="preview-panel" aria-label="App preview">
+      <div class="device-wrap">
+        <div id="device" aria-label="Lume rounded square screen"></div>
+      </div>
+      <div class="screen-shape" role="group" aria-label="Screen shape">
+        <button type="button" data-screen-shape="square" aria-pressed="true" data-en="Square 480×480" data-zh="方屏 480×480">Square 480×480</button>
+        <button type="button" data-screen-shape="round" aria-pressed="false" data-en="Round 466×466" data-zh="圆屏 466×466">Round 466×466</button>
+        <button type="button" id="safe-area-toggle" class="safe-toggle" aria-pressed="false" hidden data-en="Safe area" data-zh="安全区">Safe area</button>
+      </div>
+      <p class="preview-hint" data-en="Prelude semantic simulation · Tap or swipe the screen" data-zh="Prelude 语义模拟 · 点击或滑动屏幕交互">Prelude semantic simulation · Tap or swipe the screen</p>
+      <pre id="error" role="alert" hidden></pre>
+    </section>
+
+    <section id="examples-panel" class="app-panel" aria-label="Examples">
+      <div class="list-header">
+        <h2 data-en="Lume Apps" data-zh="Lume 示例应用">Lume Apps</h2>
+        <span id="app-count" class="app-count"></span>
+      </div>
+      <input id="app-search" class="app-search" type="search" autocomplete="off" spellcheck="false" placeholder="Filter apps..." data-placeholder-en="Filter apps..." data-placeholder-zh="筛选应用...">
+      <div id="app-list" class="app-list" aria-label="Choose an example"></div>
+    </section>
+  </main>
+</body>
+</html>

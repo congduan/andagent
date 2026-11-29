@@ -1,0 +1,7 @@
+PASS logicalScreenForShape returns 480x480 for square and 466x466 for round
+PASS computeScale shrinks proportionally on narrow mobile viewports (<480px)
+PASS computeScale guards zero, negative, and NaN inputs
+PASS mapClientToLogical maps center and corners on 375px mobile viewport (square 480)
+PASS mapClientToLogical maps coordinates on 412px Pixel 7 viewport (round 466)
+PASS mapClientToLogical handles zero-sized rect safely without NaN
+ALL 6 touch-math tests PASSED
