@@ -1,0 +1,197 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :app:buildWeb
+
+> andagent-web@0.4.0 build
+> node scripts/build-pi.mjs && tsc --noEmit && vite build && vite build --config vite.dbgui.config.ts && cp node_modules/sql.js/dist/sql-wasm.wasm ../app/src/main/assets/dbgui/sql-wasm.wasm
+
+
+  public/pi-bundle.js  5.1mb ⚠️
+
+⚡ Done in 1560ms
+vite v6.4.5 building for production...
+transforming...
+✓ 3430 modules transformed.
+rendering chunks...
+computing gzip size...
+../app/src/main/assets/web/index.html                                           0.79 kB │ gzip:     0.46 kB
+../app/src/main/assets/web/assets/KaTeX_Size3-Regular-CTq5MqoE.woff             4.42 kB
+../app/src/main/assets/web/assets/KaTeX_Size4-Regular-Dl5lxZxV.woff2            4.93 kB
+../app/src/main/assets/web/assets/KaTeX_Size2-Regular-Dy4dx90m.woff2            5.21 kB
+../app/src/main/assets/web/assets/KaTeX_Size1-Regular-mCD8mA8B.woff2            5.47 kB
+../app/src/main/assets/web/assets/KaTeX_Size4-Regular-BF-4gkZK.woff             5.98 kB
+../app/src/main/assets/web/assets/KaTeX_Size2-Regular-oD1tc_U0.woff             6.19 kB
+../app/src/main/assets/web/assets/KaTeX_Size1-Regular-C195tn64.woff             6.50 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Regular-Di6jR-x-.woff2      6.91 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Bold-Dq_IR9rO.woff2         6.91 kB
+../app/src/main/assets/web/assets/KaTeX_Size3-Regular-DgpXs0kz.ttf              7.59 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Regular-CTRA-rTL.woff       7.66 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Bold-BEiXGLvX.woff          7.72 kB
+../app/src/main/assets/web/assets/KaTeX_Script-Regular-D3wIWfF6.woff2           9.64 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Regular-DDBCnlJ7.woff2       10.34 kB
+../app/src/main/assets/web/assets/KaTeX_Size4-Regular-DWFBv043.ttf             10.36 kB
+../app/src/main/assets/web/assets/KaTeX_Script-Regular-D5yQViql.woff           10.59 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Regular-CTYiF6lA.woff2         11.32 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Bold-CL6g_b3V.woff2            11.35 kB
+../app/src/main/assets/web/assets/KaTeX_Size2-Regular-B7gKUWhC.ttf             11.51 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Italic-C3H0VqGB.woff2        12.03 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Bold-D1sUS0GD.woff2          12.22 kB
+../app/src/main/assets/web/assets/KaTeX_Size1-Regular-Dbsnue_I.ttf             12.23 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Regular-CS6fqUqJ.woff        12.32 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Regular-wX97UBjC.ttf       12.34 kB
+../app/src/main/assets/web/assets/KaTeX_Caligraphic-Bold-ATXxdsX0.ttf          12.37 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Regular-Dxdc4cR9.woff          13.21 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Bold-BsDP51OF.woff             13.30 kB
+../app/src/main/assets/web/assets/KaTeX_Typewriter-Regular-CO6r4hn1.woff2      13.57 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Italic-DN2j7dab.woff         14.11 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Bold-DbIhKOiC.woff           14.41 kB
+../app/src/main/assets/web/assets/KaTeX_Typewriter-Regular-C0xS9mPB.woff       16.03 kB
+../app/src/main/assets/web/assets/KaTeX_Math-BoldItalic-CZnvNsCZ.woff2         16.40 kB
+../app/src/main/assets/web/assets/KaTeX_Math-Italic-t53AETM-.woff2             16.44 kB
+../app/src/main/assets/web/assets/KaTeX_Script-Regular-C5JkGWo-.ttf            16.65 kB
+../app/src/main/assets/web/assets/KaTeX_Main-BoldItalic-DxDJ3AOS.woff2         16.78 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Italic-NWA7e6Wa.woff2             16.99 kB
+../app/src/main/assets/web/assets/KaTeX_Math-BoldItalic-iY-2wyZ7.woff          18.67 kB
+../app/src/main/assets/web/assets/KaTeX_Math-Italic-DA0__PXp.woff              18.75 kB
+../app/src/main/assets/web/assets/KaTeX_Main-BoldItalic-SpSLRI95.woff          19.41 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Regular-BNo7hRIc.ttf         19.44 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Regular-CB_wures.ttf           19.57 kB
+../app/src/main/assets/web/assets/KaTeX_Fraktur-Bold-BdnERNNW.ttf              19.58 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Italic-BMLOBm91.woff              19.68 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Italic-YYjJ1zSn.ttf          22.36 kB
+../app/src/main/assets/web/assets/KaTeX_SansSerif-Bold-CFMepnvq.ttf            24.50 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Bold-Cx986IdX.woff2               25.32 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Regular-B22Nviop.woff2            26.27 kB
+../app/src/main/assets/web/assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf        27.56 kB
+../app/src/main/assets/web/assets/KaTeX_AMS-Regular-BQhdFMY1.woff2             28.08 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Bold-Jm3AIy58.woff                29.91 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Regular-Dr94JaBh.woff             30.77 kB
+../app/src/main/assets/web/assets/KaTeX_Math-BoldItalic-B3XSjfu4.ttf           31.20 kB
+../app/src/main/assets/web/assets/KaTeX_Math-Italic-flOr_0UB.ttf               31.31 kB
+../app/src/main/assets/web/assets/KaTeX_Main-BoldItalic-DzxPMmG6.ttf           32.97 kB
+../app/src/main/assets/web/assets/KaTeX_AMS-Regular-DMm9YOAa.woff              33.52 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Italic-3WenGoN9.ttf               33.58 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Bold-waoOVXN0.ttf                 51.34 kB
+../app/src/main/assets/web/assets/KaTeX_Main-Regular-ypZvNtVU.ttf              53.58 kB
+../app/src/main/assets/web/assets/KaTeX_AMS-Regular-DRggAlZN.ttf               63.63 kB
+../app/src/main/assets/web/assets/index-Dh52iiBA.css                          113.16 kB │ gzip:    24.58 kB
+../app/src/main/assets/web/assets/channel-D-2q9Z29.js                           0.12 kB │ gzip:     0.13 kB
+../app/src/main/assets/web/assets/chunk-2Q5K7J3B-BHND5gpr.js                    0.19 kB │ gzip:     0.16 kB
+../app/src/main/assets/web/assets/chunk-JWPE2WC7-CH9AoNBK.js                    0.23 kB │ gzip:     0.17 kB
+../app/src/main/assets/web/assets/chunk-XXDRQBXY-DLZ1YxPq.js                    0.23 kB │ gzip:     0.21 kB
+../app/src/main/assets/web/assets/chunk-5VM5RSS4-DVWY3MhG.js                    0.37 kB │ gzip:     0.27 kB
+../app/src/main/assets/web/assets/stateDiagram-v2-MP3YSRHH-BGoR09Vr.js          0.43 kB │ gzip:     0.30 kB
+../app/src/main/assets/web/assets/classDiagram-ZZMXUADV-DXtkf6vX.js             0.47 kB │ gzip:     0.32 kB
+../app/src/main/assets/web/assets/classDiagram-v2-VYDZK3BY-DXtkf6vX.js          0.47 kB │ gzip:     0.32 kB
+../app/src/main/assets/web/assets/chunk-POPQ4Y6H-jZhnv5Sc.js                    0.51 kB │ gzip:     0.36 kB
+../app/src/main/assets/web/assets/swimlanesDiagram-VR7AAH4N-Fb4tHLQd.js         0.55 kB │ gzip:     0.37 kB
+../app/src/main/assets/web/assets/infoDiagram-27XIBGKW-BS6R4vB6.js              0.59 kB │ gzip:     0.41 kB
+../app/src/main/assets/web/assets/sizeCapture-INFHLROL-H_q4GQfn.js              0.96 kB │ gzip:     0.53 kB
+../app/src/main/assets/web/assets/railroadDiagram-O6MQD6OU-BNIHfvF1.js          1.61 kB │ gzip:     0.76 kB
+../app/src/main/assets/web/assets/abnfDiagram-VCTEODGH-Bvw3lFx5.js              1.81 kB │ gzip:     0.89 kB
+../app/src/main/assets/web/assets/chunk-F27PBJKO-BF-DQlU0.js                    1.88 kB │ gzip:     0.83 kB
+../app/src/main/assets/web/assets/pegDiagram-XKGWAZYB-D9DjF-ir.js               1.96 kB │ gzip:     0.92 kB
+../app/src/main/assets/web/assets/ebnfDiagram-PWID7BFC-DFChqAAw.js              2.01 kB │ gzip:     0.88 kB
+../app/src/main/assets/web/assets/diagram-Z3DM3KII-BWvB5dVX.js                  4.22 kB │ gzip:     1.84 kB
+../app/src/main/assets/web/assets/pieDiagram-E7YTZNPT-DAWsZdBD.js               5.10 kB │ gzip:     2.17 kB
+../app/src/main/assets/web/assets/diagram-UQ7AKVKN-ZBPCn5sS.js                  6.07 kB │ gzip:     2.62 kB
+../app/src/main/assets/web/assets/diagram-S7CK7UJ4-CD7ploau.js                  8.22 kB │ gzip:     3.67 kB
+../app/src/main/assets/web/assets/cynefinDiagram-5FMLGOSQ-D5xnm7Tl.js          10.10 kB │ gzip:     3.63 kB
+../app/src/main/assets/web/assets/stateDiagram-D77RDMKH-Ct4ghtqj.js            10.36 kB │ gzip:     3.63 kB
+../app/src/main/assets/web/assets/dagre-GXQ25YYZ-Bjyoq39r.js                   10.71 kB │ gzip:     4.04 kB
+../app/src/main/assets/web/assets/diagram-VSXAHHWV-BJGIS_iz.js                 10.74 kB │ gzip:     4.14 kB
+../app/src/main/assets/web/assets/chunk-SVP7TREG-C9bi7T5p.js                   15.74 kB │ gzip:     4.41 kB
+../app/src/main/assets/web/assets/diagram-VX7I27RA-BiUyboc-.js                 16.31 kB │ gzip:     5.82 kB
+../app/src/main/assets/web/assets/ishikawaDiagram-5VMMS53U-CFDiQzXH.js         17.49 kB │ gzip:     6.65 kB
+../app/src/main/assets/web/assets/kanban-definition-UXKFOSKX-D3ivKz6V.js       20.29 kB │ gzip:     7.21 kB
+../app/src/main/assets/web/assets/mindmap-definition-YA3MSWOX-DZZlVM1K.js      23.18 kB │ gzip:     7.83 kB
+../app/src/main/assets/web/assets/journeyDiagram-3NMN7TZE-Ch_sCaOG.js          23.54 kB │ gzip:     8.34 kB
+../app/src/main/assets/web/assets/wardleyDiagram-VM6X3IG4-D23R5PmK.js          25.50 kB │ gzip:     6.79 kB
+../app/src/main/assets/web/assets/gitGraphDiagram-WWUBYQGX-CCm7HhiL.js         29.42 kB │ gzip:     8.70 kB
+../app/src/main/assets/web/assets/erDiagram-RLTQ6QDP-C9qm1v9q.js               30.79 kB │ gzip:    10.59 kB
+../app/src/main/assets/web/assets/timeline-definition-24CTP7MA-DmpfoYuW.js     30.80 kB │ gzip:    10.14 kB
+../app/src/main/assets/web/assets/requirementDiagram-BXWQKSXE-Bt-S_bKn.js      31.00 kB │ gzip:     9.73 kB
+../app/src/main/assets/web/assets/quadrantDiagram-AXDQQJYC-DPADNuH3.js         33.95 kB │ gzip:     9.95 kB
+../app/src/main/assets/web/assets/layout-B2-M7NqD.js                           35.44 kB │ gzip:    12.75 kB
+../app/src/main/assets/web/assets/chunk-IMKFNOWR-CQ0zYYzP.js                   38.08 kB │ gzip:    12.51 kB
+../app/src/main/assets/web/assets/sankeyDiagram-P5KCCOFB-DJorYkmn.js           39.91 kB │ gzip:    15.12 kB
+../app/src/main/assets/web/assets/d3-scale-4DPf7zan.js                         41.33 kB │ gzip:    15.14 kB
+../app/src/main/assets/web/assets/blockDiagram-I7D4REHJ-Bdu8v8L_.js            41.76 kB │ gzip:    13.58 kB
+../app/src/main/assets/web/assets/vennDiagram-4TSXK5OY-Bm9aMljn.js             41.96 kB │ gzip:    15.70 kB
+../app/src/main/assets/web/assets/xychartDiagram-S5SC5T6Z-SrKUAhbj.js          43.16 kB │ gzip:    12.09 kB
+../app/src/main/assets/web/assets/chunk-TICWLB2K-V3poiIwa.js                   49.19 kB │ gzip:    15.75 kB
+../app/src/main/assets/web/assets/ganttDiagram-EL5Y4UJY-CbknUW9Z.js            52.45 kB │ gzip:    18.00 kB
+../app/src/main/assets/web/assets/flowDiagram-HODETNUW-CrG2n3hq.js             61.85 kB │ gzip:    19.87 kB
+../app/src/main/assets/web/assets/c4Diagram-7LVT6UL2-8hkqxXA2.js               65.47 kB │ gzip:    18.79 kB
+../app/src/main/assets/web/assets/cose-bilkent-JH36ORCC-bM2BffxY.js            81.70 kB │ gzip:    22.48 kB
+../app/src/main/assets/web/assets/swimlanes-42K2YHIH-C35GTJCF.js              115.81 kB │ gzip:    42.52 kB
+../app/src/main/assets/web/assets/sequenceDiagram-WJ2MYXX4-CkSU8XM1.js        116.96 kB │ gzip:    31.14 kB
+../app/src/main/assets/web/assets/architectureDiagram-5GKGNRK7-De2QTBOF.js    151.83 kB │ gzip:    43.15 kB
+../app/src/main/assets/web/assets/cytoscape.esm-CjX6Hyah.js                   443.93 kB │ gzip:   142.42 kB
+../app/src/main/assets/web/assets/mermaid.core-DnhzO3pb.js                    664.73 kB │ gzip:   162.81 kB
+../app/src/main/assets/web/assets/cynefin-OW5HDTMX-aTRdpZiD.js                688.96 kB │ gzip:   154.53 kB
+../app/src/main/assets/web/assets/index-zRWK8zYf.js                         3,202.61 kB │ gzip: 1,029.19 kB
+✓ built in 29.29s
+vite v6.4.5 building for production...
+transforming...
+✓ 9 modules transformed.
+rendering chunks...
+computing gzip size...
+../app/src/main/assets/dbgui/index.html                  1.93 kB │ gzip:  0.99 kB
+../app/src/main/assets/dbgui/assets/index-C3vggBql.css  20.85 kB │ gzip:  5.75 kB
+../app/src/main/assets/dbgui/assets/index-CeGvtgbu.js   98.81 kB │ gzip: 34.50 kB
+✓ built in 1.06s
+
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:desugarDebugFileDependencies
+> Task :app:dexBuilderDebug
+> Task :app:mergeDebugGlobalSynthetics
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses
+> Task :app:mergeDebugJavaResource
+> Task :app:mergeLibDexDebug
+> Task :app:mergeExtDexDebug
+> Task :app:mergeProjectDexDebug
+
+> Task :app:configureCMakeDebug[arm64-v8a]
+C/C++: CMAKE_BUILD_TYPE=Debug
+
+> Task :app:buildCMakeDebug[arm64-v8a]
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:mergeDebugNativeLibs
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:stripDebugDebugSymbols
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 5m 55s
+40 actionable tasks: 22 executed, 18 up-to-date

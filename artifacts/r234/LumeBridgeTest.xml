@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.dc.andagent.lume.LumeBridgeTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-29T10:26:10" hostname="VM-0-13-ubuntu" time="6.275">
+  <properties/>
+  <testcase name="pingReturnsExpectedJsonHandshake" classname="com.dc.andagent.lume.LumeBridgeTest" time="5.908"/>
+  <testcase name="buildLaunchUrlSanitizesAppParameter" classname="com.dc.andagent.lume.LumeBridgeTest" time="0.184"/>
+  <testcase name="vibrateSwallowsExceptionsAndReturnsFalse" classname="com.dc.andagent.lume.LumeBridgeTest" time="0.053"/>
+  <testcase name="getBatteryLevelValidatesRangeAndHandlesFailures" classname="com.dc.andagent.lume.LumeBridgeTest" time="0.049"/>
+  <testcase name="vibrateClampsDurationAndRecordsCalls" classname="com.dc.andagent.lume.LumeBridgeTest" time="0.079"/>
+  <system-out><![CDATA[WARNING: No manifest file found at ./AndroidManifest.xml.
+Falling back to the Android OS resources only.
+To remove this warning, annotate your test class with @Config(manifest=Config.NONE).
+If you're using Android Gradle Plugin, add testOptions.unitTests.includeAndroidResources = true to your build.gradle
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

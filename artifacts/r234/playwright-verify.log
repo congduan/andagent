@@ -1,0 +1,55 @@
+{
+  "status": "PASS",
+  "testedAt": "2026-11-29T10:17:57.841Z",
+  "results": [
+    {
+      "suite": "Pixel 7 (412x915) + Mock LumeBridge",
+      "viewport": {
+        "width": 412,
+        "height": 915
+      },
+      "appCount": 79,
+      "minItemHeightPx": 60,
+      "squareWrapWidthPx": 362,
+      "squareScale": 0.7542,
+      "roundWrapWidthPx": 362,
+      "roundScale": 0.7768,
+      "counterAfterTwoTaps": 2,
+      "watchfaceAutoRound": true,
+      "bridgeVerified": {
+        "ping": "{\"ok\":true,\"bridge\":\"lume\",\"version\":1}",
+        "batteryLevel": 84,
+        "vibrateCalls": 2
+      },
+      "screenshots": [
+        "mobile-412x915-counter.png",
+        "mobile-412x915-watchface-round.png"
+      ],
+      "pageErrors": 0,
+      "httpErrors": 0
+    },
+    {
+      "suite": "Compact Mobile (375x812) Browser Fallback",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "appCount": 79,
+      "minItemHeightPx": 60,
+      "squareWrapWidthPx": 325,
+      "squareScale": 0.6771,
+      "roundWrapWidthPx": 325,
+      "roundScale": 0.6974,
+      "counterAfterTwoTaps": 2,
+      "watchfaceAutoRound": true,
+      "bridgeVerified": null,
+      "screenshots": [
+        "mobile-375x812-counter.png",
+        "mobile-375x812-watchface-round.png"
+      ],
+      "pageErrors": 0,
+      "httpErrors": 0
+    }
+  ]
+}
+
