@@ -211,6 +211,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   bt_spp_write: { label: "写入 SPP", labelEn: "Write SPP", icon: "bluetooth", destructive: true },
   bt_spp_close: { label: "关闭 SPP", labelEn: "Close SPP", icon: "bluetooth" },
   usb_bulk: { label: "USB bulk", labelEn: "USB bulk", icon: "plug", destructive: true },
+  canon_shutter: { label: "佳能快门数", labelEn: "Canon shutter count", icon: "plug" },
   usb_bulk_close: { label: "关闭 USB bulk", labelEn: "Close USB bulk", icon: "plug" },
   // R113: 蜂窝深度（全部只读）
   cell_info: { label: "基站信号诊断", labelEn: "Cell signal diagnostics", icon: "antenna" },

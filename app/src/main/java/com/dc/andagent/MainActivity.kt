@@ -146,6 +146,7 @@ import com.dc.andagent.tools.MicListTool
 import com.dc.andagent.tools.DisplayModeTool
 import com.dc.andagent.tools.OrientationTool
 import com.dc.andagent.tools.OtgTool
+import com.dc.andagent.tools.CanonShutterTool
 import com.dc.andagent.tools.MicRecordTool
 import com.dc.andagent.tools.SystemAudioRecordTool
 import com.dc.andagent.tools.AudioEffectTool
@@ -598,6 +599,7 @@ class MainActivity : ComponentActivity() {
             "screen_orientation_set" to OrientationTool({ this }, "screen_orientation_set"),
             "otg_status" to OtgTool(appContext, "otg_status").withBroker(permissionBroker),
             "otg_request" to OtgTool(appContext, "otg_request").withBroker(permissionBroker),
+            "canon_shutter" to CanonShutterTool(appContext),
             "otg_file_ops" to OtgTool(appContext, "otg_file_ops").withBroker(permissionBroker),
             "otg_transfer" to OtgTool(appContext, "otg_transfer").withBroker(permissionBroker),
             "phone_call" to PhoneCallTool(appContext, permissionBroker),
