@@ -22,6 +22,7 @@ import { appConfirm } from "./ConfirmDialog";
 import { loadConfirmMode, setConfirmMode, type ConfirmMode } from "./confirmMode";
 import { ModelFields } from "./ModelFields";
 import { SettingsHead } from "./SettingsHead";
+import { CameraShutterPage } from "./CameraShutterPage";
 import { showError, showResult, showSuccess } from "./toast";
 
 type Props = {
@@ -42,7 +43,8 @@ type Props = {
 
 export type SettingsPage =
   | "home" | "model" | "prompt" | "appearance" | "memory" | "automation"
-  | "ssh" | "skills" | "mcp" | "extensions" | "search" | "storage" | "data" | "about" | "notices";
+  | "ssh" | "skills" | "mcp" | "extensions" | "search" | "storage" | "data" | "about" | "notices"
+  | "camera";
 
 type ProjectionStatus = ReturnType<typeof getProjectionStatus>;
 type DevToolsStatus = ReturnType<typeof getDevToolsStatus> | null;
@@ -474,6 +476,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     { key: "search", icon: "search", tint: "#f97316", title: t("searchEngines"), sub: t("searchEnginesSub") },
     { key: "storage", icon: "hard-drive", tint: "#14b8a6", title: t("storageGroup"), sub: external.degraded ? t("storageModeDegraded") : t("storageModePublic"), badge: external.hasSnapshot ? "ok" : undefined, badgeTone: external.hasSnapshot ? "ok" : "warn" },
     { key: "extensions", icon: "toolbox", tint: "#0ea5e9", title: t("extensionsGroup"), sub: "Termux · DevTools" },
+    { key: "camera", icon: "camera", tint: "#22c55e", title: t("cameraShutter"), sub: t("cameraShutterSub") },
     { key: "data", icon: "bar-chart", tint: "#06b6d4", title: t("dataGroup"), sub: `${t("health")} · ${t("projection")}` },
     { key: "about", icon: "info", tint: "#64748b", title: t("about"), sub: `${t("version")} ${getAppVersion()}` },
   ];
@@ -1105,9 +1108,13 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     </>)}
   </>, <button type="button" className="btn-primary" disabled={!bridgeOk || engines == null} onClick={persistSearchEngines}>{t("save")}</button>);
 
+  // 相机快门检测：纯本地工具页，不经过模型对话，一个按钮直读。
+  const cameraPage = sub(t("cameraShutter"), <CameraShutterPage />);
+
   const subPages: Record<SettingsPage, React.ReactNode> = {
     home: null, model: modelPage, prompt: promptPage, appearance: appearancePage, memory: memoryPage,
     automation: automationPage, skills: skillsPage, mcp: mcpPage, ssh: sshPage, extensions: extensionsPage,
+    camera: cameraPage,
     search: searchPage, storage: storagePage, data: dataPage, about: aboutPage, notices: noticesPage,
   };
 
