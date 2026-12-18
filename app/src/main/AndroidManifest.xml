@@ -116,6 +116,8 @@
 
     <queries>
         <package android:name="com.termux" />
+        <!-- OPPO Watch S（Glyphix OS）侧载：绑定 OPPO 健康 的 Glyphix MAS 服务 -->
+        <package android:name="com.heytap.health" />
         <!-- Health Connect provider app on Android 13 and below -->
         <package android:name="com.google.android.apps.healthdata" />
         <intent>

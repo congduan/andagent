@@ -296,6 +296,16 @@ export const TOOL_META: Record<string, ToolMeta> = {
   sys_triggers_on: { label: "系统触发器", labelEn: "System triggers", icon: "zap", destructive: false },
   sys_triggers_off: { label: "停止系统触发器", labelEn: "Stop system triggers", icon: "stop" },
   sys_triggers_read: { label: "系统触发事件", labelEn: "System trigger events", icon: "activity" },
+  // OPPO Watch S（Glyphix OS）侧载 + 手机端构建
+  glyphix_status: { label: "手表通道状态", labelEn: "Watch channel status", icon: "smartphone" },
+  glyphix_toolchain: { label: "手表构建工具链", labelEn: "Watch build toolchain", icon: "download" },
+  glyphix_new: { label: "新建手表工程", labelEn: "New watch project", icon: "plus" },
+  glyphix_build: { label: "构建手表应用", labelEn: "Build watch app", icon: "wrench" },
+  glyphix_install: { label: "安装手表应用", labelEn: "Install watch app", icon: "package", destructive: true },
+  glyphix_launch: { label: "启动手表应用", labelEn: "Launch watch app", icon: "play" },
+  glyphix_uninstall: { label: "卸载手表应用", labelEn: "Uninstall watch app", icon: "trash", destructive: true },
+  glyphix_list: { label: "已装手表应用", labelEn: "Installed watch apps", icon: "puzzle" },
+  glyphix_log: { label: "手表运行日志", labelEn: "Watch RPC log", icon: "file-text" },
 };
 
 export const TOOL_DESTRUCTIVE = new Set(

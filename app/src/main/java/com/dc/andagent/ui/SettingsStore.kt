@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Settings persisted in SharedPreferences.
@@ -26,6 +27,19 @@ class SettingsStore(context: Context) {
     companion object {
         private const val TAG = "SettingsStore"
         const val CONFIG_FILE_NAME = "config.json"
+        private const val CONFIG_SIG_KEY = "external_config_sig"
+
+        /**
+         * config.json 的导入决策（纯函数，便于单测）：
+         *  - "skip"  文件内容与上次导入一致 → 保持 App 内已保存的设置（不再每次 getSettings 覆盖）
+         *  - "adopt" 升级后首次运行（无签名记录）但本机已有用户设置 → 只记录签名，不覆盖用户设置
+         *  - "import" 全新安装（本机无设置）或 config.json 内容确实被改动 → 按文件导入
+         */
+        internal fun configImportDecision(storedSig: String?, newSig: String, hasSavedSettings: Boolean): String = when {
+            storedSig == newSig -> "skip"
+            storedSig == null && hasSavedSettings -> "adopt"
+            else -> "import"
+        }
 
         private const val DEFAULT_BASE_URL = ""
         private const val DEFAULT_API_KEY = ""
@@ -60,8 +74,13 @@ class SettingsStore(context: Context) {
 
     /**
      * Import settings from `Download/config.json`. Supported keys: baseUrl,
-     * apiKey, model, systemPrompt (all optional). Values in the file take
-     * precedence, so editing the file and reopening Settings applies them.
+     * apiKey, model, systemPrompt (all optional).
+     *
+     * 语义（修复「App 内设置被外部 config.json 回退」）：
+     *  - 首次安装（本机无任何模型设置）→ 导入 config.json 作为初始配置；
+     *  - config.json 内容发生改变（按 sha256 签名判断）→ 重新导入，保留「改文件即生效」的能力；
+     *  - config.json 未变 → 不再重复导入，App 内保存的设置（如自定义模型）不会被覆盖；
+     *  - 老版本升级首启（无签名记录但本机已有设置）→ 只记录签名，不覆盖当前用户设置。
      * Missing/unreadable/invalid files are ignored without failing startup.
      */
     fun reloadExternalConfig(): Boolean {
@@ -74,6 +93,16 @@ class SettingsStore(context: Context) {
             Log.w(TAG, "Invalid JSON in $CONFIG_FILE_NAME: ${it.javaClass.simpleName}")
             return false
         }
+        val sig = sha256Hex(raw)
+        val hasSaved = !prefs.getString("base_url", null).isNullOrBlank() || !prefs.getString("model", null).isNullOrBlank()
+        when (configImportDecision(prefs.getString(CONFIG_SIG_KEY, null), sig, hasSaved)) {
+            "skip", "adopt" -> {
+                if (prefs.getString(CONFIG_SIG_KEY, null) != sig) {
+                    prefs.edit().putString(CONFIG_SIG_KEY, sig).apply()
+                }
+                return false
+            }
+        }
         val editor = prefs.edit()
         var changed = 0
         for ((key, prefKey) in CONFIG_FIELDS) {
@@ -84,11 +113,17 @@ class SettingsStore(context: Context) {
                 changed++
             }
         }
+        editor.putString(CONFIG_SIG_KEY, sig)
+        editor.apply()
         if (changed > 0) {
-            editor.apply()
             Log.i(TAG, "Imported $changed settings from $CONFIG_FILE_NAME")
         }
         return true
+    }
+
+    private fun sha256Hex(text: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 
     /**

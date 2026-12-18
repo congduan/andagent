@@ -124,10 +124,6 @@ export function ToolCard(props: ToolCallMessagePartProps) {
     return () => window.removeEventListener("andagent:notice", listener);
   }, [props.toolName]);
 
-  useEffect(() => {
-    setOpen(running);
-  }, [running]);
-
   const meta = TOOL_META[props.toolName] ?? { label: props.toolName, icon: "settings" as const };
   const raw = String(props.result ?? "");
   const interrupted = raw.includes("已被用户中断");
@@ -200,7 +196,7 @@ export function ToolCard(props: ToolCallMessagePartProps) {
     <div
       className={`tool-card${failed ? " tool-error" : ""}${running ? " tool-running" : ""}${
         meta.destructive ? " tool-destructive" : ""
-      }`}
+      }${open ? " tool-open" : ""}`}
     >
       {running && <div className="tool-progress" aria-hidden="true"><span /></div>}
       <button
@@ -228,6 +224,10 @@ export function ToolCard(props: ToolCallMessagePartProps) {
             t("toolInterrupted")
           ) : failed ? (
             t("toolFailed")
+          ) : written ? (
+            <>
+              <Icon name="check" size={11} /> {t("toolWritten")}
+            </>
           ) : (
             t("toolDone")
           )}
@@ -241,7 +241,7 @@ export function ToolCard(props: ToolCallMessagePartProps) {
 
       {running && notice && <div className="tool-confirm">{notice}</div>}
 
-      {running && (
+      {running && open && (
         <div className="tool-cancel-row">
           <button
             type="button"
@@ -250,13 +250,6 @@ export function ToolCard(props: ToolCallMessagePartProps) {
           >
             {t("stopAction")}
           </button>
-        </div>
-      )}
-
-      {written && !failed && !running && (
-        <div className="tool-confirm">
-          <Icon name="check" size={13} />
-          <span>{t("toolWritten")}</span>
         </div>
       )}
 

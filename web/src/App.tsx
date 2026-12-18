@@ -344,8 +344,12 @@ function AssistantReasoning(props: {
     if (!el || !running) return;
     if (stickRef.current) el.scrollTop = el.scrollHeight;
   }, [props.text, running]);
+  // 参考 Codex / Claude 等 agent 的流式布局：思考过程默认折叠为一行，
+  // 运行中也只显示「思考中…」标题行（点开才看全文），避免大段思考占满屏幕。
+  const shownOpen = open;
+
   return (
-    <div className={`thinking ${open || running ? "open" : ""}`}>
+    <div className={`thinking${shownOpen ? " open" : ""}`}>
       <button
         type="button"
         className="thinking-toggle"
@@ -354,9 +358,9 @@ function AssistantReasoning(props: {
           if (selectedText()) return;
           setOpen((v) => !v);
         }}
-        aria-expanded={open || running}
+        aria-expanded={shownOpen}
       >
-        <span className={`thinking-caret${open || running ? " open" : ""}`} aria-hidden="true">
+        <span className={`thinking-caret${shownOpen ? " open" : ""}`} aria-hidden="true">
           {/* 用 SVG 而非 ▸ 字形：字形自带侧边距与基线偏移，旋转中心不在视觉中心。 */}
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="m9 6 6 6-6 6" />
@@ -381,7 +385,7 @@ function AssistantReasoning(props: {
         {copied ? t("copied") : t("copy")}
       </button>
       {/* 常驻挂载 + 高度过渡：折叠/展开不再瞬间跳变。 */}
-      <div className={`thinking-body-wrap${open || running ? " open" : ""}`} aria-hidden={!(open || running)}>
+      <div className={`thinking-body-wrap${shownOpen ? " open" : ""}`} aria-hidden={!shownOpen}>
         <div className="thinking-body-inner">
           <div
             className="thinking-body"

@@ -254,6 +254,17 @@ import com.dc.andagent.tools.ESIM_TOOLS
 import com.dc.andagent.tools.AndroidReflectTool
 import com.dc.andagent.tools.RestrictedReflectExecutor
 import com.dc.andagent.tools.ApiToolFactory
+import com.dc.andagent.glyphix.GlyphixMasClient
+import com.dc.andagent.glyphix.GlyphixToolchain
+import com.dc.andagent.tools.GlyphixStatusTool
+import com.dc.andagent.tools.GlyphixToolchainTool
+import com.dc.andagent.tools.GlyphixNewTool
+import com.dc.andagent.tools.GlyphixBuildTool
+import com.dc.andagent.tools.GlyphixInstallTool
+import com.dc.andagent.tools.GlyphixLaunchTool
+import com.dc.andagent.tools.GlyphixUninstallTool
+import com.dc.andagent.tools.GlyphixListTool
+import com.dc.andagent.tools.GlyphixLogTool
 import com.dc.andagent.ui.SettingsStore
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
@@ -471,6 +482,8 @@ class MainActivity : ComponentActivity() {
                 require(memoryPrefs.edit().putString("entries", value).commit()) { "记忆写入持久化失败" }
             },
         )
+        val glyphixClient = GlyphixMasClient.get(appContext)
+        val glyphixToolchain = GlyphixToolchain(appContext)
         val tools: MutableMap<String, Tool> = java.util.concurrent.ConcurrentHashMap()
         quickJsEngine = QuickJsEngine(tools, scriptToolExecutor, appContext)
         liveQuickJsEngine = QuickJsEngine(tools, scriptToolExecutor, appContext)
@@ -600,6 +613,16 @@ class MainActivity : ComponentActivity() {
             "otg_status" to OtgTool(appContext, "otg_status").withBroker(permissionBroker),
             "otg_request" to OtgTool(appContext, "otg_request").withBroker(permissionBroker),
             "canon_shutter" to CanonShutterTool(appContext),
+            // OPPO Watch S（Glyphix OS）侧载 + 手机端构建：无需 PC 或外部应用
+            "glyphix_status" to GlyphixStatusTool(glyphixClient, glyphixToolchain),
+            "glyphix_toolchain" to GlyphixToolchainTool(glyphixToolchain),
+            "glyphix_new" to GlyphixNewTool(appContext),
+            "glyphix_build" to GlyphixBuildTool(appContext, glyphixToolchain),
+            "glyphix_install" to GlyphixInstallTool(glyphixClient, glyphixToolchain, appContext),
+            "glyphix_launch" to GlyphixLaunchTool(glyphixClient),
+            "glyphix_uninstall" to GlyphixUninstallTool(glyphixClient),
+            "glyphix_list" to GlyphixListTool(glyphixClient),
+            "glyphix_log" to GlyphixLogTool(glyphixClient),
             "otg_file_ops" to OtgTool(appContext, "otg_file_ops").withBroker(permissionBroker),
             "otg_transfer" to OtgTool(appContext, "otg_transfer").withBroker(permissionBroker),
             "phone_call" to PhoneCallTool(appContext, permissionBroker),
