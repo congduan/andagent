@@ -484,6 +484,11 @@ public final class TerminalEmulator {
             processByte(buffer[i]);
     }
 
+    /** Host-side DECAWM toggle: avoid injecting an escape sequence into the pty input stream. */
+    public void setAutoWrapEnabled(boolean enabled) {
+        setDecsetinternalBit(DECSET_BIT_AUTOWRAP, enabled);
+    }
+
     private void processByte(byte byteToProcess) {
         if (mUtf8ToFollow > 0) {
             if ((byteToProcess & 0b11000000) == 0b10000000) {

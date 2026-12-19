@@ -42,6 +42,7 @@ private const val HEALTH_MARKET_LINK = "market://details?id=$HEALTH_CONNECT_PACK
 val HEALTH_READ_PERMISSIONS: Set<String> = setOf(
     HealthPermission.getReadPermission(StepsRecord::class),
     HealthPermission.getReadPermission(HeartRateRecord::class),
+    HealthPermission.getReadPermission(RestingHeartRateRecord::class),
     HealthPermission.getReadPermission(SleepSessionRecord::class),
     HealthPermission.getReadPermission(OxygenSaturationRecord::class),
     HealthPermission.getReadPermission(WeightRecord::class),
@@ -273,8 +274,12 @@ class HeartRateTool(
                 val samples = readRecords<HeartRateRecord>(client, start, end)
                     .flatMap { it.samples }
                     .map { it.beatsPerMinute.toInt() }
-                val resting = readRecords<RestingHeartRateRecord>(client, start, end)
-                    .maxByOrNull { it.time }?.beatsPerMinute
+                // 静息心率是独立权限（READ_RESTING_HEART_RATE）；旧授权可能只有普通心率权限，
+                // 缺失时不能拖垮整次心率读取，只是当日不输出 restingBpm。
+                val resting = runCatching {
+                    readRecords<RestingHeartRateRecord>(client, start, end)
+                        .maxByOrNull { it.time }?.beatsPerMinute
+                }.getOrNull()
                 if (samples.isNotEmpty()) {
                     allMin = minOf(allMin, samples.min())
                     allMax = maxOf(allMax, samples.max())

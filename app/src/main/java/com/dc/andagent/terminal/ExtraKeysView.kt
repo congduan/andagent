@@ -2,6 +2,7 @@ package com.dc.andagent.terminal
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
@@ -26,14 +27,16 @@ class ExtraKeysView(context: Context) : LinearLayout(context) {
 
     private val ctrlButton: Button
 
-    private val normalBg = Color.parseColor("#1E222A")
-    private val latchedBg = Color.parseColor("#2962FF")
-    private val textColor = Color.parseColor("#E6E8EC")
+    private val normalBg = Color.parseColor("#171B23")
+    private val latchedBg = Color.parseColor("#26304A")
+    private val textColor = Color.parseColor("#DDE2EC")
+    private val accentColor = Color.parseColor("#7F9BFF")
 
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(Color.parseColor("#13161C"))
+        setBackgroundColor(Color.parseColor("#0F1218"))
+        setPadding(dp(8), dp(6), dp(8), dp(6))
 
         addKey("ESC", ExtraKeyAction.ESC, R.string.terminal_key_esc)
         addKey("TAB", ExtraKeyAction.TAB, R.string.terminal_key_tab)
@@ -45,6 +48,8 @@ class ExtraKeysView(context: Context) : LinearLayout(context) {
         setControlLatched(false)
     }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
     private fun addKey(label: String, action: ExtraKeyAction, descRes: Int): Button {
         val button = Button(context).apply {
             text = label
@@ -53,10 +58,18 @@ class ExtraKeysView(context: Context) : LinearLayout(context) {
             textSize = 12f
             minimumWidth = 0
             minimumHeight = 0
-            setPadding(2, 8, 2, 8)
+            setPadding(0, 0, 0, 0)
+            includeFontPadding = false
+            stateListAnimator = null
+            elevation = 0f
+            typeface = Typeface.create("monospace", Typeface.NORMAL)
+            letterSpacing = 0.02f
             setTextColor(textColor)
-            setBackgroundColor(normalBg)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setBackgroundResource(R.drawable.terminal_keycap)
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            }
             setOnClickListener { listener.onKey(action) }
         }
         addView(button)
@@ -65,7 +78,8 @@ class ExtraKeysView(context: Context) : LinearLayout(context) {
 
     /** CTRL 粘滞状态变化时刷新按钮高亮。 */
     fun setControlLatched(latched: Boolean) {
-        ctrlButton.setBackgroundColor(if (latched) latchedBg else normalBg)
+        ctrlButton.setBackgroundResource(if (latched) R.drawable.terminal_keycap_active else R.drawable.terminal_keycap)
+        ctrlButton.setTextColor(if (latched) accentColor else textColor)
         ctrlButton.isSelected = latched
     }
 }

@@ -5,6 +5,8 @@
     <string name="text_selection_more">更多…</string>
     <string name="terminal_title">终端</string>
     <string name="terminal_close">关闭</string>
+    <string name="terminal_wrap_label">换行</string>
+    <string name="terminal_wrap_desc">自动换行开关</string>
     <string name="terminal_not_ready">内嵌 shell 未就绪：请先在设置中运行 termux_setup</string>
 
     <!-- R83②: 字号按钮、tab 条、附加键行。 -->

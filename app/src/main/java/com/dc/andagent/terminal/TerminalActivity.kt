@@ -36,12 +36,14 @@ import com.termux.view.TerminalViewClient
 class TerminalActivity : Activity() {
 
     private lateinit var statusView: TextView
+    private lateinit var wrapButton: Button
     private lateinit var terminalContainer: FrameLayout
     private lateinit var tabContainer: LinearLayout
     private lateinit var extraKeysSlot: FrameLayout
     private lateinit var extraKeysView: ExtraKeysView
 
     private lateinit var prefs: TerminalPrefs
+    private var autoWrap: Boolean = true
     private val tabState = TerminalTabState()
     private val codec = ExtraKeysCodec() // 全 Activity 共享的 CTRL 粘滞状态
 
@@ -63,9 +65,11 @@ class TerminalActivity : Activity() {
     private lateinit var homePath: String
     private lateinit var envArray: Array<String>
 
-    private val activeChipBg = Color.parseColor("#2962FF")
-    private val normalChipBg = Color.parseColor("#1E222A")
-    private val chipTextColor = Color.parseColor("#E6E8EC")
+    private val activeChipBg = Color.parseColor("#26304A")
+    private val normalChipBg = Color.parseColor("#171B23")
+    private val chipTextColor = Color.parseColor("#8B93A3")
+    private val activeChipTextColor = Color.parseColor("#E9EDF5")
+    private val accentColor = Color.parseColor("#7F9BFF")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +83,7 @@ class TerminalActivity : Activity() {
         defaultTitle = getString(R.string.terminal_title)
         prefs = TerminalPrefs.from(this)
         fontSizeDp = prefs.readFontSizeDp()
+        autoWrap = prefs.readAutoWrap()
 
         // R147：内置 JetBrains Mono（OFL-1.1）。createFromAsset 资产缺失会抛异常，
         // loadOrFallback 统一兜底到系统等宽字体；常规加载异常（IOException 等）回退，
@@ -89,6 +94,9 @@ class TerminalActivity : Activity() {
 
         findViewById<Button>(R.id.terminal_font_minus).setOnClickListener { changeFontSize(-FONT_STEP) }
         findViewById<Button>(R.id.terminal_font_plus).setOnClickListener { changeFontSize(FONT_STEP) }
+        wrapButton = findViewById(R.id.terminal_wrap)
+        wrapButton.setOnClickListener { toggleAutoWrap() }
+        updateWrapButton()
         findViewById<Button>(R.id.terminal_close).setOnClickListener { finish() }
 
         extraKeysView = ExtraKeysView(this)
@@ -112,6 +120,7 @@ class TerminalActivity : Activity() {
         val ids = tabState.initialize(prefs.readTabCount())
         for (id in ids) createTab(id)
         applyFontSize()
+        applyAutoWrap()
         prefs.writeTabCount(tabState.size)
         refreshTabBar()
         activateCurrentTab()
@@ -151,6 +160,7 @@ class TerminalActivity : Activity() {
         val newId = tabState.add() ?: return // 到达上限 5，静默忽略
         createTab(newId)
         applyFontSize()
+        applyAutoWrap()
         prefs.writeTabCount(tabState.size)
         activateCurrentTab()
     }
@@ -190,10 +200,9 @@ class TerminalActivity : Activity() {
         binding.view.post(showKeyboardRunnable)
     }
 
-    /** tab 条：每个 tab 一个 chip（短按切换、长按关闭）+ "+"，整体动态重建。 */
+    /** tab 条：每个 tab 一个圆角 chip（短按切换、长按关闭）+ "+"，整体动态重建。 */
     private fun refreshTabBar() {
         tabContainer.removeAllViews()
-        val chipWidth = (44 * resources.displayMetrics.density).toInt()
         for ((index, tab) in tabState.tabs.withIndex()) {
             val tabId = tab.id
             val active = index == tabState.activeIndex
@@ -202,11 +211,16 @@ class TerminalActivity : Activity() {
                 contentDescription = getString(R.string.terminal_tab_label, index + 1) + ". " +
                     getString(R.string.terminal_tab_hint)
                 isAllCaps = false
+                textSize = 14f
                 minimumWidth = 0
                 minimumHeight = 0
-                setPadding(4, 6, 4, 6)
-                setTextColor(chipTextColor)
-                setBackgroundColor(if (active) activeChipBg else normalChipBg)
+                setPadding(0, 0, 0, 0)
+                includeFontPadding = false
+                stateListAnimator = null
+                elevation = 0f
+                typeface = Typeface.create("sans-serif-medium", if (active) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (active) activeChipTextColor else chipTextColor)
+                setBackgroundResource(if (active) R.drawable.terminal_chip_active else R.drawable.terminal_chip)
                 isSelected = active
                 setOnClickListener {
                     val idx = tabState.tabs.indexOfFirst { it.id == tabId }
@@ -218,18 +232,56 @@ class TerminalActivity : Activity() {
                     true
                 }
             }
-            tabContainer.addView(chip, LinearLayout.LayoutParams(chipWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+            val lp = LinearLayout.LayoutParams(dp(44), dp(36))
+            lp.marginStart = dp(3)
+            lp.marginEnd = dp(3)
+            tabContainer.addView(chip, lp)
         }
         val addButton = Button(this).apply {
             text = getString(R.string.terminal_new_tab_label)
             contentDescription = getString(R.string.terminal_new_tab)
             isAllCaps = false
+            textSize = 16f
+            minimumWidth = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            includeFontPadding = false
+            stateListAnimator = null
+            elevation = 0f
             isEnabled = !tabState.isAtCap
-            setTextColor(chipTextColor)
-            setBackgroundColor(normalChipBg)
+            setTextColor(accentColor)
+            alpha = if (isEnabled) 1f else 0.35f
+            setBackgroundResource(R.drawable.terminal_chip)
             setOnClickListener { addTab() }
         }
-        tabContainer.addView(addButton, LinearLayout.LayoutParams(chipWidth, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val addLp = LinearLayout.LayoutParams(dp(44), dp(36))
+        addLp.marginStart = dp(3)
+        addLp.marginEnd = dp(3)
+        tabContainer.addView(addButton, addLp)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    /** 自动换行开关：作用于每个 tab 的 emulator，状态持久化。 */
+    private fun toggleAutoWrap() {
+        autoWrap = !autoWrap
+        prefs.writeAutoWrap(autoWrap)
+        applyAutoWrap()
+        updateWrapButton()
+    }
+
+    private fun applyAutoWrap() {
+        for (binding in bindings.values) {
+            binding.session.emulator?.setAutoWrapEnabled(autoWrap)
+            binding.view.onScreenUpdated()
+        }
+    }
+
+    private fun updateWrapButton() {
+        if (!::wrapButton.isInitialized) return
+        wrapButton.setBackgroundResource(if (autoWrap) R.drawable.terminal_chip_active else R.drawable.terminal_chip)
+        wrapButton.setTextColor(if (autoWrap) accentColor else chipTextColor)
+        wrapButton.isSelected = autoWrap
     }
 
     // ---------------- 活跃会话 / 状态 ----------------

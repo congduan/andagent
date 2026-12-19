@@ -855,17 +855,6 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
 
   // ===== SSH 凭据（独立分类）=====
   const sshPage = sub(t("sshCredentials"), <>
-    <p className="settings-page-note">{t("sshCredentialsNote")}</p>
-    {section(t("adbPairGuideTitle"), <>
-      <p className="settings-card-note">{t("adbPairGuideStep1")}</p>
-      <p className="settings-card-note">{t("adbPairGuideStep2")}</p>
-      <p className="settings-card-note">{t("adbPairGuideStep3")}</p>
-    </>)}
-    {/* R124 a: 纯静态双语说明卡，不新增桥；状态探测需要 PowerManager，设置页不引桥。 */}
-    {section(t("backgroundSurvivalTitle"), <>
-      <p className="settings-card-note">{t("backgroundSurvivalNote")}</p>
-      <p className="settings-card-note">{t("backgroundSurvivalGuide")}</p>
-    </>)}
     {section(`${t("sshCredentialList")} (${creds.length})`, <>
       <div className="settings-card-actions">
         <button type="button" className="btn-primary" onClick={() => showResult(sshCredentialsOpen())}>{t("sshCredentialAdd")}</button>
@@ -873,19 +862,42 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
       </div>
       {creds.length === 0
         ? <p className="settings-empty">{t("sshCredentialEmpty")}</p>
-        : creds.map((cred) => <div key={cred.nickname} className="settings-card-actions cred-row">
+        : <div className="cred-list">{creds.map((cred) => (
+          <div key={cred.nickname} className="cred-row">
+            <span className="cred-avatar" aria-hidden="true"><Icon name="key" size={17} /></span>
             <span className="cred-row-info">
               <b>{cred.nickname}</b>
-              <small>{cred.user}@{cred.host}:{cred.port} · {cred.authType}</small>
+              <small>{cred.user}@{cred.host}:{cred.port}</small>
             </span>
-            <button type="button" className="btn-ghost" onClick={() => showResult(sshCredentialEdit(cred.nickname))}>{t("sshCredentialEdit")}</button>
-            <button type="button" className="btn-ghost" onClick={async () => {
-              if (!(await appConfirm(t("sshCredentialDeleteConfirm", { name: cred.nickname })))) return;
-              showResult(sshCredentialDelete(cred.nickname));
-              setCreds(sshCredentialsList());
-            }}>{t("delete")}</button>
-          </div>)}
+            <span className="skill-badge">{cred.authType}</span>
+            <div className="cred-row-actions">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => showResult(sshCredentialEdit(cred.nickname))}>{t("sshCredentialEdit")}</button>
+              <button type="button" className="btn-ghost btn-sm cred-delete" onClick={async () => {
+                if (!(await appConfirm(t("sshCredentialDeleteConfirm", { name: cred.nickname })))) return;
+                showResult(sshCredentialDelete(cred.nickname));
+                setCreds(sshCredentialsList());
+              }}>{t("delete")}</button>
+            </div>
+          </div>
+        ))}</div>}
       <p className="settings-card-note">{t("sshCredentialEditNote")}</p>
+    </>)}
+    <p className="settings-page-note">{t("sshCredentialsNote")}</p>
+    {section(t("sshGuideTitle"), <>
+      <details className="settings-guide">
+        <summary>{t("adbPairGuideTitle")}</summary>
+        <ol>
+          <li>{t("adbPairGuideStep1")}</li>
+          <li>{t("adbPairGuideStep2")}</li>
+          <li>{t("adbPairGuideStep3")}</li>
+        </ol>
+      </details>
+      {/* R124 a: 纯静态双语说明卡，不新增桥；状态探测需要 PowerManager，设置页不引桥。 */}
+      <details className="settings-guide">
+        <summary>{t("backgroundSurvivalTitle")}</summary>
+        <p className="settings-card-note">{t("backgroundSurvivalNote")}</p>
+        <p className="settings-card-note">{t("backgroundSurvivalGuide")}</p>
+      </details>
     </>)}
   </>);
 

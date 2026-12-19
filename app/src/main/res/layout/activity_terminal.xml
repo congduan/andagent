@@ -6,14 +6,15 @@
     android:background="#0B0D11"
     android:fitsSystemWindows="true">
 
-    <!-- 顶栏：状态行 + 字号 -/+ + 关闭 -->
+    <!-- 顶栏：标题 + 字号 -/+ + 关闭（胶囊按钮，统一 App 圆角/描边 token） -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="56dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="12dp"
-        android:paddingEnd="8dp">
+        android:background="#0F1218"
+        android:paddingStart="16dp"
+        android:paddingEnd="12dp">
 
         <TextView
             android:id="@+id/terminal_status"
@@ -22,49 +23,106 @@
             android:layout_weight="1"
             android:singleLine="true"
             android:ellipsize="end"
-            android:textColor="#E6E8EC"
-            android:textSize="13sp"
+            android:fontFamily="sans-serif-medium"
+            android:textColor="#E9EDF5"
+            android:textSize="17sp"
             android:text="@string/terminal_title" />
 
         <Button
             android:id="@+id/terminal_font_minus"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:minWidth="40dp"
+            android:minHeight="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:stateListAnimator="@null"
+            android:background="@drawable/terminal_chip"
+            android:textColor="#DDE2EC"
+            android:textSize="13sp"
             android:text="@string/terminal_font_minus_label"
             android:contentDescription="@string/terminal_font_smaller" />
 
         <Button
             android:id="@+id/terminal_font_plus"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:minWidth="40dp"
+            android:minHeight="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:stateListAnimator="@null"
+            android:background="@drawable/terminal_chip"
+            android:textColor="#DDE2EC"
+            android:textSize="13sp"
             android:text="@string/terminal_font_plus_label"
             android:contentDescription="@string/terminal_font_larger" />
 
         <Button
+            android:id="@+id/terminal_wrap"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:minWidth="44dp"
+            android:minHeight="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:stateListAnimator="@null"
+            android:background="@drawable/terminal_chip_active"
+            android:textColor="#7F9BFF"
+            android:textSize="13sp"
+            android:text="@string/terminal_wrap_label"
+            android:contentDescription="@string/terminal_wrap_desc" />
+
+        <Button
             android:id="@+id/terminal_close"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:minWidth="48dp"
+            android:minHeight="0dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:stateListAnimator="@null"
+            android:background="@drawable/terminal_chip"
+            android:textColor="#FFB4B4"
+            android:textSize="13sp"
             android:text="@string/terminal_close" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#14FFFFFF" />
 
     <!-- 顶部 tab 条：动态 chip 与 "+" 放入内层 LinearLayout（TerminalActivity 刷新）。 -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fillViewport="true"
-        android:scrollbars="none">
+        android:scrollbars="none"
+        android:clipToPadding="false"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
 
         <LinearLayout
             android:id="@+id/terminal_tab_container"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp" />
+            android:gravity="center_vertical" />
     </HorizontalScrollView>
 
     <!-- 每个 tab 一个动态 TerminalView 叠放于此 FrameLayout（切 tab = bringToFront）。 -->
@@ -73,6 +131,12 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
+
+    <!-- 附加键行上方的分隔线 -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#14FFFFFF" />
 
     <!-- 终端视图下方的附加键行槽位：onCreate 代码构建 ExtraKeysView 放入。 -->
     <FrameLayout

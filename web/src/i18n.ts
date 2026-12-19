@@ -464,6 +464,7 @@ const zh = {
   sshCredentialsGroupSub: "管理已加密保存的连接凭据",
   sshCredentialsNote: "密码与私钥只在原生界面输入，用 Android Keystore 加密保存在本机；对话只用 nickname 引用。",
   sshCredentialList: "已保存的凭据",
+  sshGuideTitle: "配对与保活指引",
   sshCredentialAdd: "录入新凭据",
   sshCredentialEdit: "编辑",
   sshCredentialEditNote: "编辑在原生界面进行，密码 / 私钥不会回显；留空即保留原有凭据。",
@@ -975,6 +976,7 @@ const en: Record<Key, string> = {
   sshCredentialsGroupSub: "Manage encrypted connection credentials",
   sshCredentialsNote: "Passwords and private keys are entered in a native screen and encrypted on this device with Android Keystore. Chats reference them by nickname only.",
   sshCredentialList: "Saved credentials",
+  sshGuideTitle: "Pairing & background guide",
   sshCredentialAdd: "Add credential",
   sshCredentialEdit: "Edit",
   sshCredentialEditNote: "Editing happens in the native screen; passwords and private keys are never shown. Leave the secret blank to keep the saved one.",
@@ -1045,13 +1047,39 @@ export function setLanguageMode(mode: LanguageMode): void {
   pushLanguageToNative(mode);
   window.dispatchEvent(new Event("andagent:language"));
 }
-export function currentLanguage(): "zh" | "en" {
-  const mode = getLanguageMode();
+function resolveLanguage(mode: LanguageMode): "zh" | "en" {
   return mode === "system" ? (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en") : mode;
 }
+export function currentLanguage(): "zh" | "en" {
+  return resolveLanguage(getLanguageMode());
+}
+/**
+ * The snapshot must include BOTH the stored mode and the resolved language:
+ * switching from "system" to the already-active language (or vice versa) does
+ * not change the translated text, but the selected segment still has to update.
+ * useSyncExternalStore also requires a cached object identity while unchanged.
+ */
+type I18nSnapshot = { mode: LanguageMode; language: "zh" | "en" };
+function readSnapshot(): I18nSnapshot {
+  const mode = getLanguageMode();
+  return { mode, language: resolveLanguage(mode) };
+}
+let snapshot: I18nSnapshot = readSnapshot();
+function getSnapshot(): I18nSnapshot {
+  const next = readSnapshot();
+  if (next.mode !== snapshot.mode || next.language !== snapshot.language) snapshot = next;
+  return snapshot;
+}
 const subscribe = (listener: () => void) => {
-  window.addEventListener("andagent:language", listener);
-  return () => window.removeEventListener("andagent:language", listener);
+  const onChange = () => listener();
+  window.addEventListener("andagent:language", onChange);
+  window.addEventListener("storage", onChange);
+  window.addEventListener("languagechange", onChange);
+  return () => {
+    window.removeEventListener("andagent:language", onChange);
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("languagechange", onChange);
+  };
 };
 export function translate(key: Key, params?: Record<string, string | number>): string {
   const value = currentLanguage() === "zh" ? zh[key] : en[key];
@@ -1059,6 +1087,6 @@ export function translate(key: Key, params?: Record<string, string | number>): s
 }
 
 export function useI18n() {
-  const language = useSyncExternalStore(subscribe, currentLanguage, () => "en" as const);
-  return { language, mode: getLanguageMode(), t: (key: Key, params?: Record<string, string | number>) => { const value = language === "zh" ? zh[key] : en[key]; return params ? value.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match)) : value; } };
+  const { mode, language } = useSyncExternalStore(subscribe, getSnapshot, () => ({ mode: "system", language: "en" }) as I18nSnapshot);
+  return { language, mode, t: (key: Key, params?: Record<string, string | number>) => { const value = language === "zh" ? zh[key] : en[key]; return params ? value.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match)) : value; } };
 }

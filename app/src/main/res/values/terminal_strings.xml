@@ -9,6 +9,8 @@
     <!-- R83①: full-screen TerminalActivity UI. -->
     <string name="terminal_title">Terminal</string>
     <string name="terminal_close">Close</string>
+    <string name="terminal_wrap_label">Wrap</string>
+    <string name="terminal_wrap_desc">Toggle auto-wrap</string>
     <string name="terminal_not_ready">Embedded shell is not ready. Run termux_setup in Settings first.</string>
 
     <!-- R83②: font buttons, tab strip, extra keys row. -->

@@ -16,6 +16,7 @@ class TerminalPrefs(private val prefs: SharedPreferences) {
 
         private const val KEY_FONT_SIZE_DP = "font_size_dp"
         private const val KEY_TAB_COUNT = "tab_count"
+        private const val KEY_AUTO_WRAP = "auto_wrap"
 
         fun from(context: Context): TerminalPrefs =
             TerminalPrefs(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
@@ -27,6 +28,13 @@ class TerminalPrefs(private val prefs: SharedPreferences) {
 
     fun writeFontSizeDp(dp: Int) {
         prefs.edit().putInt(KEY_FONT_SIZE_DP, ExtraKeysCodec.clampFontSize(dp)).apply()
+    }
+
+    /** 自动换行（DECAWM），默认开启。 */
+    fun readAutoWrap(): Boolean = prefs.getBoolean(KEY_AUTO_WRAP, true)
+
+    fun writeAutoWrap(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_WRAP, enabled).apply()
     }
 
     /** 读回时钳制到 1..MAX_TABS，防损坏值。 */

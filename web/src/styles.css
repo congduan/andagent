@@ -3868,12 +3868,30 @@ button:disabled {
   outline-offset: 2px;
 }
 
-/* SSH 凭据：元数据行（昵称 + 连接信息 + 编辑 / 删除） */
-.cred-row { align-items: center; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--wash-1); }
-.cred-row:first-of-type { border-top: 1px solid var(--border); }
-.cred-row-info { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.cred-row-info b { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+/* SSH 凭据：卡片行（图标 + 昵称/连接信息 + 认证类型 + 编辑/删除） */
+.cred-list { display: flex; flex-direction: column; gap: 8px; }
+.cred-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--wash-1);
+}
+.cred-avatar {
+  flex: none; width: 38px; height: 38px; border-radius: 11px;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.cred-row-info { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cred-row-info b { font-size: 14px; font-weight: 500; color: var(--text-strong); overflow-wrap: anywhere; }
 .cred-row-info small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; font-family: var(--mono); }
+.cred-row-actions { display: flex; gap: 6px; flex: none; margin-left: auto; }
+.cred-delete { color: var(--danger); }
+.settings-guide { display: flex; flex-direction: column; gap: 8px; }
+.settings-guide + .settings-guide { border-top: 1px solid var(--wash-3); padding-top: 12px; }
+.settings-guide summary { cursor: pointer; font-size: 14px; font-weight: 500; color: var(--text-soft); padding: 2px 0; }
+.settings-guide ol { margin: 2px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.settings-guide li { font-size: 12.5px; line-height: 1.65; color: var(--muted); }
 
 /* ===== R90 A2UI 结构化表单卡 ===== */
 .a2ui-card {
