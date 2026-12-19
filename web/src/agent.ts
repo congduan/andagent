@@ -15,6 +15,7 @@ import { PERMISSION_GUIDE, PERMISSION_GUIDE_EN } from "./permissionGuide";
 import { currentLanguage } from "./i18n";
 import { isModelConfigured, visionCapable } from "./modelConfig";
 import {
+  attachToolImages,
   chatImageUrl,
   hydrateChatImages,
   imagesOfMessage,
@@ -1016,7 +1017,7 @@ const SHORTCUT_GUIDE_EN = [
 const STORAGE_MEDIA_GUIDE = [
   "文本转音频文件用 tts_to_file；返回 path 后，用 ```audio 围栏展示，内容为 JSON：{\"uri\":\"返回的 path\",\"title\":\"音频\"}。用户可点播放器播放；文件保存在应用 exports 目录。",
   "语音输入用 speech_recognize：用户说话（默认 zh-CN，可用 language 指定）→ 返回 text/confidence → 再按需求处理；它与 tts_to_file 构成「听/说」闭环。设备无系统识别服务时如实报错，不要用 mic_record 假装转写。",
-  "图片文字识别用 ocr_text（离线 OCR，中英混排均可）：用户发来截图/照片/截图路径，或要求「把图里的字读出来/转成文本」时，把图片路径或 uri 作为 source 调用；返回 status/text/lines（含坐标）。status=NO_TEXT 表示图中没有可识别文字，如实告知即可。看不到像素不要猜内容——一切以 ocr_text 返回为准。",
+  "图片文字识别用 ocr_text（离线 OCR，中英混排均可）：用户发来截图/照片/截图路径，或要求「把图里的字读出来/转成文本」时，把图片路径或 uri 作为 source 调用；返回 status/text/lines（含坐标）。status=NO_TEXT 表示图中没有可识别文字，如实告知即可。图中文字以 ocr_text 返回为准，不要凭空猜测。",
   "结构化存储：用户要记账、清单或笔记库时，先用 db_create 建库，再用 db_exec 建表，后续用参数化 INSERT 和 db_query SELECT。",
   "轻量键值：用户要记住偏好、计数器或小型状态时，用 kv_set 写入，kv_get/kv_keys 读取；临时数据加 ttl_ms；清空命名空间用 kv_clear 且 confirm=true；备份/恢复用 kv_export/kv_import（replace 需 confirm=true）（最多 64 个命名空间、每命名空间 512 键、单值 64KB）。",
   "记账表例：CREATE TABLE records(id INTEGER PRIMARY KEY, date TEXT, item TEXT, amount REAL)。",
@@ -1026,7 +1027,7 @@ const STORAGE_MEDIA_GUIDE = [
 const STORAGE_MEDIA_GUIDE_EN = [
   "Use tts_to_file to create an audio file from text. After it returns path, show a ```audio fence containing JSON {\"uri\":\"returned path\",\"title\":\"Audio\"}. The user can play it in the card; the file is saved in the app exports directory.",
   "Use speech_recognize for voice input: the user speaks (default zh-CN; set language for other locales) and you get text/confidence to act on. Together with tts_to_file it closes the listen/speak loop. If the device has no recognition service, report the error instead of pretending mic_record transcribed audio.",
-  "For text in images (OCR) use ocr_text (offline, handles mixed Chinese/Latin): pass the image path or uri as source — e.g. the path returned by screen_capture or camera_capture. It returns status/text/lines (with boxes). status=NO_TEXT means no readable text; say so honestly. You cannot see pixels — never guess image content, trust the ocr_text result.",
+  "For text in images (OCR) use ocr_text (offline, handles mixed Chinese/Latin): pass the image path or uri as source — e.g. the path returned by screen_capture or camera_capture. It returns status/text/lines (with boxes). status=NO_TEXT means no readable text; say so honestly. Trust the ocr_text result for text in images; never invent text you did not read.",
   "Structured storage: for expenses, lists, or notes, create a database with db_create, then a table with db_exec; use parameterized INSERT and db_query SELECT afterward.",
   "Key-value storage: use kv_set for preferences, counters, or small state; kv_get/kv_keys to read. Use ttl_ms for temporary values. kv_clear requires confirm=true; kv_export/kv_import handle JSON backups (replace requires confirm=true) (up to 64 namespaces, 512 keys per namespace, 64KB per value).",
   "Example expense schema: CREATE TABLE records(id INTEGER PRIMARY KEY, date TEXT, item TEXT, amount REAL).",
@@ -1043,18 +1044,38 @@ const ARCHIVE_GUIDE_EN = [
 ].join("\n");
 
 /** Always appended, so prompts saved before this fix cannot re-enable base64 fences. */
-const MEDIA_CONTEXT_GUIDE = [
-  "图片与上下文约定：",
-  "- screen_capture、album_photos、image_edit、image_preview、image_collage 的缩略图由工具卡片自动渲染给用户；工具结果里的图片数据不会进入你的上下文，你也看不到像素。",
-  "- 不要输出 ```image / ```photos 围栏，不要复述或粘贴 base64、previewFence 等图片数据；用文字说明结果、文件数量、savedPath 或 content:// uri。",
-  "- 需要继续处理图片时，用返回的路径或 uri 作为下一次工具调用的 source。",
+function mediaContextGuide(vision: boolean): string {
+  return [
+    "图片与上下文约定：",
+    vision
+      ? "- 当前模型支持图片输入：用户消息附带的图片会直接以图像形式提供给你；screen_capture、album_photos、image_edit、image_preview、image_collage 等工具结果里的缩略图也会以图像形式附在最近的结果后。请直接观察画面内容回答，不要声称看不到像素或没有收到图片。"
+      : "- screen_capture、album_photos、image_edit、image_preview、image_collage 的缩略图由工具卡片自动渲染给用户；工具结果里的图片数据不会进入你的上下文，你也看不到像素。需要读图中文字时用 ocr_text。",
+    "- 不要输出 ```image / ```photos 围栏，不要复述或粘贴 base64、previewFence 等图片数据；用文字说明结果、文件数量、savedPath 或 content:// uri。",
+    "- 需要继续处理图片时，用返回的路径或 uri 作为下一次工具调用的 source。",
+  ].join("\n");
+}
+
+function mediaContextGuideEn(vision: boolean): string {
+  return [
+    "Image and context rules:",
+    vision
+      ? "- This model accepts image input natively: images attached by the user are provided directly as images; thumbnails from screen_capture, album_photos, image_edit, image_preview and image_collage tool results are attached as images after the latest results. Inspect what you actually see; never claim you cannot see pixels or received no image."
+      : "- Tool cards automatically display thumbnails from screen_capture, album_photos, image_edit, image_preview, and image_collage. Image bytes do not enter your context, so you cannot see the pixels; use ocr_text for text in images.",
+    "- Do not output ```image / ```photos fences or repeat base64 or previewFence. Describe results, counts, savedPath, or content:// uri in text.",
+    "- For further image processing, pass the returned path or uri as the next tool source.",
+  ].join("\n");
+}
+
+const VISION_INPUT_GUIDE = [
+  "视觉能力（已启用原生图片输入）：你可以直接看到用户消息附带的图片与最近的工具缩略图。",
+  "- 用户问「这张图/截图里是什么」时直接描述实际画面，不要回答看不到图片、也不要以 ocr_text 替代观察。",
+  "- 若前文有『看不到像素/图片数据不会进入上下文』的旧描述，以这条为准。",
 ].join("\n");
 
-const MEDIA_CONTEXT_GUIDE_EN = [
-  "Image and context rules:",
-  "- Tool cards automatically display thumbnails from screen_capture, album_photos, image_edit, image_preview, and image_collage. Image bytes do not enter your context, so you cannot see the pixels.",
-  "- Do not output ```image / ```photos fences or repeat base64 or previewFence. Describe results, counts, savedPath, or content:// uri in text.",
-  "- For further image processing, pass the returned path or uri as the next tool source.",
+const VISION_INPUT_GUIDE_EN = [
+  "Vision (native image input enabled): you can directly see images attached to user messages and recent tool thumbnails.",
+  "- When the user asks what is in an image or screenshot, describe what you actually see; do not reply that you cannot see images and do not substitute ocr_text for observation.",
+  "- If earlier text says you cannot see pixels or image bytes never enter context, this rule overrides it.",
 ].join("\n");
 
 const A2UI_GUIDE = [
@@ -1170,7 +1191,7 @@ function buildModel(settings: Settings): Model<"openai-completions"> {
     provider: "custom",
     baseUrl: settings.baseUrl.trim().replace(/\/+$/, ""),
     // R88: 视觉模型才声明 image；非视觉模型仍可尝试发送，由服务端如实报错。
-    input: visionCapable(settings.model) ? ["text", "image"] : ["text"],
+    input: visionCapable(settings.model, settings.visionMode) ? ["text", "image"] : ["text"],
     // GLM 流式回 reasoning_content，pi 自动转 thinking part → UI 折叠块
     reasoning: true,
     contextWindow: 128_000,
@@ -1790,6 +1811,7 @@ export class AgentEngine {
         }
         rounds++;
         const model = buildModel(this.settings);
+        const vision = visionCapable(this.settings.model, this.settings.visionMode);
         const stream = pi.stream(
           model,
           {
@@ -1812,7 +1834,8 @@ export class AgentEngine {
               currentLanguage() === "en" ? SHORTCUT_GUIDE_EN : SHORTCUT_GUIDE,
               currentLanguage() === "en" ? STORAGE_MEDIA_GUIDE_EN : STORAGE_MEDIA_GUIDE,
               currentLanguage() === "en" ? ARCHIVE_GUIDE_EN : ARCHIVE_GUIDE,
-              currentLanguage() === "en" ? MEDIA_CONTEXT_GUIDE_EN : MEDIA_CONTEXT_GUIDE,
+              currentLanguage() === "en" ? mediaContextGuideEn(vision) : mediaContextGuide(vision),
+              vision ? (currentLanguage() === "en" ? VISION_INPUT_GUIDE_EN : VISION_INPUT_GUIDE) : "",
               currentLanguage() === "en" ? A2UI_GUIDE_EN : A2UI_GUIDE,
               currentLanguage() === "en" ? GLYPHIX_GUIDE_EN : GLYPHIX_GUIDE,
               currentLanguage() === "en" ? PERMISSION_GUIDE_EN : PERMISSION_GUIDE,
@@ -1822,7 +1845,12 @@ export class AgentEngine {
               .join("\n\n"),
             // Compact projection: base64 tool payloads never reach the prompt.
             // R88: 图片附件的 base64 在这一步按路径补水（带缓存），消息本体只存路径。
-            messages: hydrateChatImages(toModelMessages(this.messages)),
+            // 视觉模型下再把最近工具结果里的缩略图补成 image part（仅模型副本）。
+            messages: hydrateChatImages(
+              vision
+                ? attachToolImages(this.messages, toModelMessages(this.messages))
+                : toModelMessages(this.messages),
+            ),
             tools: uniqueToolsByName([...TOOL_DEFS, ...extensionTools()]),
           },
           {

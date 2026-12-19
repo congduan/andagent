@@ -123,4 +123,12 @@ describe("R88: 图片附件发送链路", () => {
     await agent.send("纯文本");
     expect(calls[0].model.input).toEqual(["text"]);
   });
+
+  it("图片输入显式开启后，任意模型都可接收原生图片", async () => {
+    const agent = new AgentEngine({ ...settings(), model: "deepseek-chat", visionMode: "on" });
+    await agent.send("看图", { images: [IMAGE] });
+    expect(calls[0].model.input).toContain("image");
+    const sent = calls[0].messages.find((message) => message.role === "user")!;
+    expect(Array.isArray(sent.content)).toBe(true);
+  });
 });

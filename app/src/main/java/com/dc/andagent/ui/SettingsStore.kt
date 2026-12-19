@@ -48,6 +48,7 @@ class SettingsStore(context: Context) {
             "baseUrl" to "base_url",
             "apiKey" to "api_key",
             "model" to "model",
+            "visionMode" to "vision_mode",
             "systemPrompt" to "system_prompt",
             "transcribeModel" to "transcribe_model",
             "transcribeBaseUrl" to "transcribe_base_url",
@@ -181,6 +182,11 @@ class SettingsStore(context: Context) {
     var model: String
         get() = prefs.getString("model", DEFAULT_MODEL)!!
         set(value) = prefs.edit().putString("model", value).apply()
+
+    /** 图片输入模式："auto"（按模型名探测）| "on" | "off"。 */
+    var visionMode: String
+        get() = prefs.getString("vision_mode", "auto")!!
+        set(value) = prefs.edit().putString("vision_mode", value).apply()
 
     var systemPrompt: String
         get() = prefs.getString("system_prompt", DEFAULT_SYSTEM_PROMPT)!!

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { chatImageUrl, hydrateChatImages, imagesOfMessage } from "./chatImages";
+import { attachToolImages, chatImageUrl, hydrateChatImages, imagesOfMessage } from "./chatImages";
 import { visionCapable } from "./modelConfig";
 
 // R88: 图片附件在消息里只留相对路径；base64 只在发给模型前按路径补水。
@@ -91,5 +91,45 @@ describe("visionCapable", () => {
     expect(visionCapable("gpt-4o")).toBe(true);
     expect(visionCapable("deepseek-chat")).toBe(false);
     expect(visionCapable("glm-4-plus")).toBe(false);
+  });
+
+  it("DeepSeek 多模态型号可自动识别，显式开关可覆盖", () => {
+    expect(visionCapable("deepseek-vl2")).toBe(true);
+    expect(visionCapable("deepseek-ai/DeepSeek-VL2")).toBe(true);
+    expect(visionCapable("deepseek-ocr")).toBe(true);
+    expect(visionCapable("deepseek-chat", "on")).toBe(true);
+    expect(visionCapable("gpt-4o", "off")).toBe(false);
+  });
+});
+
+describe("attachToolImages", () => {
+  const orig = [
+    { role: "user", content: "看屏幕" },
+    {
+      role: "toolResult",
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ ok: true, path: "/sdcard/a.jpg", thumbnailBase64: "QUJD", thumbnailMime: "image/jpeg" }),
+        },
+      ],
+    },
+  ];
+  const proj = [
+    { role: "user", content: "看屏幕" },
+    { role: "toolResult", content: [{ type: "text", text: "{\"ok\":true}" }] },
+  ];
+
+  it("把最近工具结果的缩略图补成 image part，不动原消息", () => {
+    const out = attachToolImages(orig, proj);
+    const content = out[1].content as Array<{ type: string; data?: string; mimeType?: string }>;
+    expect(content).toHaveLength(2);
+    expect(content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/jpeg" });
+    expect((orig[1].content as Array<{ type: string }>).map((p) => p.type)).toEqual(["text"]);
+  });
+
+  it("非 JSON 或没有缩略图的结果不补图", () => {
+    const plain = [{ role: "toolResult", content: [{ type: "text", text: "ERROR: nope" }] }];
+    expect(attachToolImages(plain, plain)[0].content).toEqual([{ type: "text", text: "ERROR: nope" }]);
   });
 });

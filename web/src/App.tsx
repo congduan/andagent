@@ -1314,7 +1314,7 @@ export default function App() {
           <SshTransferHost />
           <Composer
             hasKey={isModelConfigured(settings)}
-            vision={visionCapable(settings.model)}
+            vision={visionCapable(settings.model, settings.visionMode)}
             pendingImages={pendingImages}
             onImagesAdded={addPendingImages}
             onRemoveImage={removePendingImage}

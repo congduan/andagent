@@ -126,9 +126,14 @@ export async function testModel(settings: Settings, signal: AbortSignal): Promis
  * 命中即认为能看图（`Model.input` 会带上 "image"），未命中只给出提示、不阻断
  * 发送——自建/新模型名字可能不在名单里，交给服务端如实报错更可靠。
  */
-const VISION_MODEL =
-  /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|o3|o4-mini|vision|pixtral|llava|internvl|minicpm-v|moondream|qvq|-vl\b|vl-|glm-4v|glm-4\.1v|glm-4\.5v|claude|gemini|grok-2v|grok-4|step-1v|yi-vl|doubao-.*vision)/i;
+/** 图片输入模式：auto = 按模型名启发式；on/off = 用户显式开关（覆盖启发式）。 */
+export type VisionMode = "auto" | "on" | "off";
 
-export function visionCapable(model: string): boolean {
+const VISION_MODEL =
+  /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|o3|o4-mini|vision|pixtral|llava|internvl|minicpm-v|moondream|qvq|-vl\b|vl-|vl\d|glm-4v|glm-4\.1v|glm-4\.5v|claude|gemini|grok-2v|grok-4|step-1v|yi-vl|doubao-.*vision|deepseek[-_.]?(vl|ocr|omni|vision|multimodal)|janus)/i;
+
+export function visionCapable(model: string, mode: string = "auto"): boolean {
+  if (mode === "on") return true;
+  if (mode === "off") return false;
   return VISION_MODEL.test(model.trim());
 }

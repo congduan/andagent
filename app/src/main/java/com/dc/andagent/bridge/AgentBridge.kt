@@ -568,6 +568,7 @@ class AgentBridge(
             put("baseUrl", settings.baseUrl)
             put("apiKey", settings.apiKey)
             put("model", settings.model)
+            put("visionMode", settings.visionMode)
             put("systemPrompt", settings.systemPrompt)
             put("transcribeModel", settings.transcribeModel)
             put("transcribeBaseUrl", settings.transcribeBaseUrl)
@@ -583,6 +584,7 @@ class AgentBridge(
         obj["baseUrl"]?.jsonPrimitive?.contentOrNull?.let { settings.baseUrl = it }
         obj["apiKey"]?.jsonPrimitive?.contentOrNull?.let { settings.apiKey = it }
         obj["model"]?.jsonPrimitive?.contentOrNull?.let { settings.model = it }
+        obj["visionMode"]?.jsonPrimitive?.contentOrNull?.let { settings.visionMode = it }
         obj["systemPrompt"]?.jsonPrimitive?.contentOrNull?.let { settings.systemPrompt = it }
         obj["transcribeModel"]?.jsonPrimitive?.contentOrNull?.let { settings.transcribeModel = it }
         obj["transcribeBaseUrl"]?.jsonPrimitive?.contentOrNull?.let { settings.transcribeBaseUrl = it }

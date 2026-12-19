@@ -152,6 +152,19 @@ export function ModelFields({ settings, onChange, disabled }: Props) {
         <em>{t("modelManualHint")}</em>
       </label>
       <button type="button" className="btn-ghost" disabled={busy} onClick={() => void fetchModels()}>{t("modelFetchList")}</button>
+      <label className="field"><span>{t("visionMode")}</span>
+        <select
+          aria-label={t("visionMode")}
+          value={settings.visionMode ?? "auto"}
+          disabled={busy}
+          onChange={e => onChange({ visionMode: e.target.value as "auto" | "on" | "off" })}
+        >
+          <option value="auto">{t("visionModeAuto")}</option>
+          <option value="on">{t("visionModeOn")}</option>
+          <option value="off">{t("visionModeOff")}</option>
+        </select>
+        <em>{t("visionModeHint")}</em>
+      </label>
       {models.length > 0 && (
         <div className="field model-picker">
           <span>{t("modelListCount", { count: models.length })}</span>

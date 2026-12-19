@@ -50,6 +50,57 @@ export function importChatImage(source: string): ChatImageImportResult {
 
 type ImagePart = { type: "image"; path: string; mimeType?: string; data?: string };
 type ModelContentPart = { type?: string; text?: string; path?: string; data?: string; mimeType?: string };
+/**
+
+ * 把最近工具结果里的缩略图（thumbnailBase64 / sourceThumbnailBase64）补成
+ * pi-ai 的 image content part，仅作用于交给模型的投影副本（不写回会话存储）。
+ * 只在视觉模型下调用；默认最多保留最近 2 张，避免 prompt 膨胀。
+ */
+export function attachToolImages<T extends { role: string; content: unknown }>(
+  original: T[],
+  projected: T[],
+  limit = 2,
+): T[] {
+  let attached = 0;
+  const out = projected.slice();
+  for (let i = original.length - 1; i >= 0 && attached < limit; i--) {
+    const orig = original[i];
+    const proj = out[i];
+    if (!orig || !proj || orig.role !== "toolResult" || proj.role !== "toolResult") continue;
+    const text = Array.isArray(orig.content)
+      ? orig.content
+          .map((p) => {
+            if (!p || typeof p !== "object") return "";
+            const part = p as { type?: string; text?: string };
+            return part.type === "text" && typeof part.text === "string" ? part.text : "";
+          })
+          .join("\n")
+      : "";
+    if (!text.trim().startsWith("{")) continue;
+    let rec: Record<string, unknown>;
+    try {
+      rec = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const b64 =
+      typeof rec.thumbnailBase64 === "string"
+        ? rec.thumbnailBase64
+        : typeof rec.sourceThumbnailBase64 === "string"
+          ? rec.sourceThumbnailBase64
+          : "";
+    if (!b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) continue;
+    const mimeType =
+      typeof rec.thumbnailMime === "string" && rec.thumbnailMime.startsWith("image/")
+        ? rec.thumbnailMime
+        : "image/png";
+    const content = Array.isArray(proj.content) ? proj.content.slice() : [];
+    content.push({ type: "image", data: b64, mimeType });
+    out[i] = { ...proj, content };
+    attached++;
+  }
+  return out;
+}
 
 /**
  * 把消息里的 `{type:"image", path}` 补成 pi-ai 的 ImageContent
