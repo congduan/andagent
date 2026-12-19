@@ -456,6 +456,11 @@ public final class TerminalView extends View {
         invalidate();
     }
 
+    /** Width of one monospace cell in px, used by host layouts that need a wide (no-wrap) canvas. */
+    public float getFontWidth() {
+        return mRenderer == null ? 0f : mRenderer.mFontWidth;
+    }
+
     @Override
     public boolean onCheckIsTextEditor() {
         return true;

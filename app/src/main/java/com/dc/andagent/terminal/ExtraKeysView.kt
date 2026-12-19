@@ -27,8 +27,6 @@ class ExtraKeysView(context: Context) : LinearLayout(context) {
 
     private val ctrlButton: Button
 
-    private val normalBg = Color.parseColor("#171B23")
-    private val latchedBg = Color.parseColor("#26304A")
     private val textColor = Color.parseColor("#DDE2EC")
     private val accentColor = Color.parseColor("#7F9BFF")
 

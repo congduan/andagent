@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.dc.andagent.R
@@ -53,6 +54,7 @@ class TerminalActivity : Activity() {
         val session: TerminalSession,
         val view: TerminalView,
         val client: TerminalClient,
+        val scroll: HorizontalScrollView,
     )
 
     private val bindings = LinkedHashMap<Int, TabBinding>()
@@ -65,8 +67,6 @@ class TerminalActivity : Activity() {
     private lateinit var homePath: String
     private lateinit var envArray: Array<String>
 
-    private val activeChipBg = Color.parseColor("#26304A")
-    private val normalChipBg = Color.parseColor("#171B23")
     private val chipTextColor = Color.parseColor("#8B93A3")
     private val activeChipTextColor = Color.parseColor("#E9EDF5")
     private val accentColor = Color.parseColor("#7F9BFF")
@@ -152,8 +152,22 @@ class TerminalActivity : Activity() {
             client,
         )
         view.attachSession(session)
-        terminalContainer.addView(view)
-        bindings[id] = TabBinding(id, session, view, client)
+        val scroll = HorizontalScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            isFillViewport = true
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            setBackgroundColor(Color.parseColor("#0B0D11"))
+        }
+        scroll.addView(
+            view,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+        terminalContainer.addView(scroll)
+        bindings[id] = TabBinding(id, session, view, client, scroll)
     }
 
     private fun addTab() {
@@ -180,7 +194,7 @@ class TerminalActivity : Activity() {
             is TerminalTabState.CloseResult.Removed -> {
                 bindings.remove(result.closedId)?.let { binding ->
                     if (binding.session.getPid() > 0) binding.session.finishIfRunning()
-                    terminalContainer.removeView(binding.view)
+                    terminalContainer.removeView(binding.scroll)
                     binding.view.removeCallbacks(showKeyboardRunnable)
                 }
                 prefs.writeTabCount(tabState.size)
@@ -193,7 +207,7 @@ class TerminalActivity : Activity() {
     /** 把活跃 tab 的视图提到最前、聚焦、刷新 tab 条与状态行、唤起键盘。 */
     private fun activateCurrentTab() {
         val binding = tabState.activeTabId?.let { bindings[it] } ?: return
-        binding.view.bringToFront()
+        binding.scroll.bringToFront()
         binding.view.requestFocus()
         refreshTabBar()
         updateStatus()
@@ -270,11 +284,31 @@ class TerminalActivity : Activity() {
         updateWrapButton()
     }
 
+    /**
+     * 自动换行关闭时：给终端一个宽的虚拟画布（默认 WIDE_COLUMNS 列），外面套 HorizontalScrollView
+     * 横向滚动，这样长行完整保留而不是在屏幕右边界被覆盖截断；开启时回到视口宽度。
+     */
     private fun applyAutoWrap() {
         for (binding in bindings.values) {
             binding.session.emulator?.setAutoWrapEnabled(autoWrap)
+            applyWrapLayout(binding)
             binding.view.onScreenUpdated()
         }
+    }
+
+    private fun applyWrapLayout(binding: TabBinding) {
+        val baseWidth = terminalContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val width = if (autoWrap) {
+            baseWidth
+        } else {
+            val fontWidth = binding.view.fontWidth
+            if (fontWidth <= 0f) baseWidth else (fontWidth * WIDE_COLUMNS).toInt().coerceAtLeast(baseWidth)
+        }
+        val current = binding.view.layoutParams
+        if (current == null || current.width != width) {
+            binding.view.layoutParams = FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        if (autoWrap) binding.scroll.scrollTo(0, 0)
     }
 
     private fun updateWrapButton() {
@@ -328,6 +362,8 @@ class TerminalActivity : Activity() {
             binding.view.setTextSize(px)
             binding.view.setTypeface(terminalTypeface)
         }
+        // 字号变化会改变字体宽度；不换行模式下宽画布需要按新字宽重算，否则列数会被压回视口。
+        if (!autoWrap) applyAutoWrap()
     }
 
     private fun changeFontSize(delta: Int) {
@@ -505,6 +541,7 @@ class TerminalActivity : Activity() {
         const val FONT_STEP = 2
         const val PINCH_STEP = 1
         const val MIN_FONT_PX = 8
+        const val WIDE_COLUMNS = 200
         const val SCALE_UP = 1.15f
         const val SCALE_DOWN = 0.85f
     }
