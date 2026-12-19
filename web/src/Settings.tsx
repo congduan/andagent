@@ -77,22 +77,39 @@ interface SearchEngine {
   urlTemplate: string;
   enabled: boolean;
   isDefault: boolean;
+  provider?: string;
+  apiKey?: string;
 }
 const SEARCH_KV_NS = "secure";
 const SEARCH_KV_KEY = "engines";
-/** 五个预设一键填入表单；Google CSE 模板只放占位符，绝不带真实 API key。 */
-const SEARCH_PRESETS: Array<{ key: string; label: string; name: string; urlTemplate: string }> = [
-  { key: "searxng", label: "SearXNG", name: "SearXNG", urlTemplate: "https://<your-instance>/search?q={query}&format=json" },
-  { key: "bing", label: "Bing", name: "Bing", urlTemplate: "https://www.bing.com/search?q={query}" },
-  { key: "ddg", label: "DuckDuckGo", name: "DuckDuckGo", urlTemplate: "https://html.duckduckgo.com/html/?q={query}" },
-  { key: "brave", label: "Brave", name: "Brave", urlTemplate: "https://search.brave.com/search?q={query}" },
-  { key: "googlecse", label: "Google CSE", name: "Google CSE", urlTemplate: "https://www.googleapis.com/customsearch/v1?key=USER_KEY&cx=CX&q={query}" },
+const SEARCH_PROVIDER_KEYS = ["template", "searxng", "tavily", "brave", "serper", "exa"] as const;
+const SEARCH_KEY_PROVIDERS = new Set(["tavily", "brave", "serper", "exa"]);
+/** 预设一键填入：API 服务只需补 API Key，模板类只放占位符不带真实密钥。 */
+const SEARCH_PRESETS: Array<{ key: string; label: string; name: string; urlTemplate: string; provider: string }> = [
+  { key: "tavily", label: "Tavily API", name: "Tavily", urlTemplate: "https://api.tavily.com/search", provider: "tavily" },
+  { key: "braveapi", label: "Brave Search API", name: "Brave", urlTemplate: "https://api.search.brave.com/res/v1/web/search", provider: "brave" },
+  { key: "serper", label: "Serper (Google)", name: "Serper", urlTemplate: "https://google.serper.dev/search", provider: "serper" },
+  { key: "exa", label: "Exa API", name: "Exa", urlTemplate: "https://api.exa.ai/search", provider: "exa" },
+  { key: "searxng", label: "SearXNG", name: "SearXNG", urlTemplate: "https://<your-instance>/search?q={query}&format=json", provider: "searxng" },
+  { key: "bing", label: "Bing", name: "Bing", urlTemplate: "https://www.bing.com/search?q={query}", provider: "template" },
+  { key: "ddg", label: "DuckDuckGo", name: "DuckDuckGo", urlTemplate: "https://html.duckduckgo.com/html/?q={query}", provider: "template" },
+  { key: "brave", label: "Brave（网页）", name: "Brave", urlTemplate: "https://search.brave.com/search?q={query}", provider: "template" },
+  { key: "googlecse", label: "Google CSE", name: "Google CSE", urlTemplate: "https://www.googleapis.com/customsearch/v1?key=USER_KEY&cx=CX&q={query}", provider: "template" },
 ];
-type SearchTemplateError = "searchNeedQuery" | "searchNeedHttps";
+type SearchTemplateError = "searchNeedQuery" | "searchNeedHttps" | "searchNeedKey";
 function validateSearchTemplate(tpl: string): SearchTemplateError | null {
   if (!tpl.includes("{query}")) return "searchNeedQuery";
   if (!tpl.startsWith("https://")) return "searchNeedHttps";
   return null;
+}
+function validateSearchEngine(e: { urlTemplate: string; provider?: string; apiKey?: string }): SearchTemplateError | null {
+  const p = (e.provider || "template").toLowerCase();
+  if (SEARCH_KEY_PROVIDERS.has(p)) {
+    if (e.urlTemplate.trim() && !e.urlTemplate.trim().startsWith("https://")) return "searchNeedHttps";
+    if (!e.apiKey?.trim()) return "searchNeedKey";
+    return null;
+  }
+  return validateSearchTemplate(e.urlTemplate.trim());
 }
 /** R96 review 建议项1：数组含任何无效条目不再静默过滤，返回 null（读取失败禁保存）。
  * 只有全部条目满足 {name:string,urlTemplate:string} 才返回规整列表。 */
@@ -108,6 +125,8 @@ function coerceEngines(value: unknown): SearchEngine[] | null {
       urlTemplate: String(o.urlTemplate),
       enabled: o.enabled !== false,
       isDefault: o.isDefault === true,
+      provider: typeof o.provider === "string" ? o.provider : "template",
+      apiKey: typeof o.apiKey === "string" ? o.apiKey : "",
     });
   }
   return out;
@@ -169,7 +188,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   // R96 review 必修项2：三态——undefined = 加载中（禁编辑禁保存，防把已有配置
   // 覆盖成空数组）；null = KV 读取失败/含无效条目（禁保存防覆盖）；数组 = 就绪。
   const [engines, setEngines] = useState<SearchEngine[] | null | undefined>(undefined);
-  const [searchDraft, setSearchDraft] = useState({ name: "", urlTemplate: "" });
+  const [searchDraft, setSearchDraft] = useState({ name: "", urlTemplate: "", provider: "template", apiKey: "" });
   const [searchPreset, setSearchPreset] = useState("");
   // R96 review 必修项2：加载/保存互斥旗标（ref 防 await 间隙双击重复提交）。
   const savingRef = useRef(false);
@@ -256,7 +275,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   const applySearchPreset = (key: string) => {
     setSearchPreset(key);
     const p = SEARCH_PRESETS.find(x => x.key === key);
-    if (p) setSearchDraft({ name: p.name, urlTemplate: p.urlTemplate });
+    if (p) setSearchDraft({ name: p.name, urlTemplate: p.urlTemplate, provider: p.provider, apiKey: "" });
   };
   const addSearchEngine = () => {
     // R96 review 二轮必修项2：null（读取失败，配置状态未知）下禁止新增——否则
@@ -265,11 +284,13 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     if (!bridgeOk || !Array.isArray(engines)) return;
     const name = searchDraft.name.trim();
     const urlTemplate = searchDraft.urlTemplate.trim();
+    const provider = searchDraft.provider || "template";
+    const apiKey = searchDraft.apiKey.trim();
     if (!name) { showError(t("searchNeedName")); return; }
-    const err = validateSearchTemplate(urlTemplate);
+    const err = validateSearchEngine({ ...searchDraft, urlTemplate, provider, apiKey });
     if (err) { showError(t(err)); return; }
-    setEngines(prev => [...(prev ?? []), { name, urlTemplate, enabled: true, isDefault: (prev ?? []).length === 0 }]);
-    setSearchDraft({ name: "", urlTemplate: "" });
+    setEngines(prev => [...(prev ?? []), { name, urlTemplate, provider, apiKey, enabled: true, isDefault: (prev ?? []).length === 0 }]);
+    setSearchDraft({ name: "", urlTemplate: "", provider: "template", apiKey: "" });
     setSearchPreset("");
   };
   const persistSearchEngines = async () => {
@@ -281,7 +302,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     try {
       for (const e of engines) {
         if (!e.name.trim()) { showError(t("searchNeedName")); return; }
-        const err = validateSearchTemplate(e.urlTemplate.trim());
+        const err = validateSearchEngine(e);
         if (err) { showError(`${e.name}: ${t(err)}`); return; }
       }
       // R96 review 建议项2：名称重复（忽略大小写）拒绝保存——native 端按忽略
@@ -296,7 +317,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
       const normalized: SearchEngine[] = engines.map(e => {
         const isDefault = e.enabled && e.isDefault && !seenDefault;
         if (isDefault) seenDefault = true;
-        return { ...e, name: e.name.trim(), urlTemplate: e.urlTemplate.trim(), isDefault };
+        return { ...e, name: e.name.trim(), urlTemplate: e.urlTemplate.trim(), provider: e.provider || "template", apiKey: (e.apiKey || "").trim(), isDefault };
       });
       if (await saveSearchEngines(normalized)) { setEngines(normalized); showSuccess(t("saved")); }
       else showError(t("modelSaveFailed"));
@@ -464,21 +485,27 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   };
 
   // ===== 设置首页（宫格导航）=====
-  const homeItems: Array<{ key: SettingsPage; icon: IconName; tint: string; title: string; sub: string; badge?: string; badgeTone?: "ok" | "warn" | "count" }> = [
-    { key: "model", icon: "zap", tint: "#3b82f6", title: t("modelSettings"), sub: draft.model || t("modelNotConfigured"), badge: draft.apiKey || settings.apiKey ? t("connected") : t("modelNotConfigured"), badgeTone: (draft.apiKey || settings.apiKey) ? "ok" : "warn" },
-    { key: "prompt", icon: "pencil", tint: "#e11d48", title: t("promptGroup"), sub: t("promptSub") },
-    { key: "appearance", icon: "palette", tint: "#8b5cf6", title: t("appearanceLang"), sub: `${t(themeMode)} · ${language === "zh" ? t("chinese") : t("english")}` },
-    { key: "memory", icon: "brain", tint: "#a855f7", title: t("memory"), sub: t("memoryNote"), badge: memoriesLoaded ? `${memories.length}` : undefined, badgeTone: "count" },
-    { key: "automation", icon: "timer", tint: "#f59e0b", title: t("cron"), sub: t("cronNote"), badge: cronLoaded ? `${cronTasks.length}` : undefined, badgeTone: "count" },
-    { key: "skills", icon: "puzzle", tint: "#10b981", title: t("skills"), sub: `${t("install")} · ${t("enabled")} · ${t("search")}`, badge: skillsLoaded ? `${skills.length}` : undefined, badgeTone: "count" },
-    { key: "mcp", icon: "plug", tint: "#0ea5e9", title: t("mcpTitle"), sub: t("mcpHomeSub"), badge: mcpLoaded ? `${mcpServers.length}` : undefined, badgeTone: "count" },
-    { key: "ssh", icon: "key", tint: "#f43f5e", title: t("sshCredentials"), sub: t("sshCredentialsGroupSub"), badge: credsLoaded ? `${creds.length}` : undefined, badgeTone: "count" },
-    { key: "search", icon: "search", tint: "#f97316", title: t("searchEngines"), sub: t("searchEnginesSub") },
-    { key: "storage", icon: "hard-drive", tint: "#14b8a6", title: t("storageGroup"), sub: external.degraded ? t("storageModeDegraded") : t("storageModePublic"), badge: external.hasSnapshot ? "ok" : undefined, badgeTone: external.hasSnapshot ? "ok" : "warn" },
-    { key: "extensions", icon: "toolbox", tint: "#0ea5e9", title: t("extensionsGroup"), sub: "Termux · DevTools" },
-    { key: "camera", icon: "camera", tint: "#22c55e", title: t("cameraShutter"), sub: t("cameraShutterSub") },
-    { key: "data", icon: "bar-chart", tint: "#06b6d4", title: t("dataGroup"), sub: `${t("health")} · ${t("projection")}` },
-    { key: "about", icon: "info", tint: "#64748b", title: t("about"), sub: `${t("version")} ${getAppVersion()}` },
+  const homeItems: Array<{ key: SettingsPage; group: "assistant" | "extend" | "device" | "other"; icon: IconName; tint: string; title: string; sub: string; badge?: string; badgeTone?: "ok" | "warn" | "count" }> = [
+    { key: "model", group: "assistant", icon: "zap", tint: "#3b82f6", title: t("modelSettings"), sub: draft.model || t("modelNotConfigured"), badge: draft.apiKey || settings.apiKey ? t("connected") : t("modelNotConfigured"), badgeTone: (draft.apiKey || settings.apiKey) ? "ok" : "warn" },
+    { key: "prompt", group: "assistant", icon: "pencil", tint: "#e11d48", title: t("promptGroup"), sub: t("promptSub") },
+    { key: "appearance", group: "assistant", icon: "palette", tint: "#8b5cf6", title: t("appearanceLang"), sub: `${t(themeMode)} · ${language === "zh" ? t("chinese") : t("english")}` },
+    { key: "memory", group: "assistant", icon: "brain", tint: "#a855f7", title: t("memory"), sub: t("memoryNote"), badge: memoriesLoaded ? `${memories.length}` : undefined, badgeTone: "count" },
+    { key: "skills", group: "extend", icon: "puzzle", tint: "#10b981", title: t("skills"), sub: `${t("install")} · ${t("enabled")} · ${t("search")}`, badge: skillsLoaded ? `${skills.length}` : undefined, badgeTone: "count" },
+    { key: "mcp", group: "extend", icon: "plug", tint: "#0ea5e9", title: t("mcpTitle"), sub: t("mcpHomeSub"), badge: mcpLoaded ? `${mcpServers.length}` : undefined, badgeTone: "count" },
+    { key: "automation", group: "extend", icon: "timer", tint: "#f59e0b", title: t("cron"), sub: t("cronNote"), badge: cronLoaded ? `${cronTasks.length}` : undefined, badgeTone: "count" },
+    { key: "search", group: "extend", icon: "search", tint: "#f97316", title: t("searchEngines"), sub: t("searchEnginesSub") },
+    { key: "ssh", group: "extend", icon: "key", tint: "#f43f5e", title: t("sshCredentials"), sub: t("sshCredentialsGroupSub"), badge: credsLoaded ? `${creds.length}` : undefined, badgeTone: "count" },
+    { key: "storage", group: "device", icon: "hard-drive", tint: "#14b8a6", title: t("storageGroup"), sub: external.degraded ? t("storageModeDegraded") : t("storageModePublic"), badge: external.hasSnapshot ? "ok" : undefined, badgeTone: external.hasSnapshot ? "ok" : "warn" },
+    { key: "extensions", group: "device", icon: "toolbox", tint: "#0ea5e9", title: t("extensionsGroup"), sub: "Termux · DevTools" },
+    { key: "camera", group: "device", icon: "camera", tint: "#22c55e", title: t("cameraShutter"), sub: t("cameraShutterSub") },
+    { key: "data", group: "device", icon: "bar-chart", tint: "#06b6d4", title: t("dataGroup"), sub: `${t("health")} · ${t("projection")}` },
+    { key: "about", group: "other", icon: "info", tint: "#64748b", title: t("about"), sub: `${t("version")} ${getAppVersion()}` },
+  ];
+  const homeGroups: Array<{ id: "assistant" | "extend" | "device" | "other"; label: string }> = [
+    { id: "assistant", label: t("settingsGroupAssistant") },
+    { id: "extend", label: t("settingsGroupExtend") },
+    { id: "device", label: t("settingsGroupDevice") },
+    { id: "other", label: t("settingsGroupOther") },
   ];
 
   // ===== 子页公共骨架（顶栏与首页、模型向导共用 SettingsHead）=====
@@ -491,16 +518,18 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     </div>
   );
   const section = (title: string, children: React.ReactNode) => (
-    <>
-      <div className="settings-section-title">{title}</div>
+    <section className="settings-section">
+      <h3 className="settings-section-title">{title}</h3>
       <div className="settings-card">{children}</div>
-    </>
+    </section>
   );
 
   // ===== 各子页内容 =====
   // 与首次启动向导共用同一份 ModelFields（服务商卡片 + Base URL / Key / 模型 + 拉取列表）。
   const modelPage = sub(t("modelSettings"),
-    <ModelFields settings={draft} onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))} />,
+    <div className="settings-card settings-card-form">
+      <ModelFields settings={draft} onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))} />
+    </div>,
     <>
       <button type="button" className="btn-ghost" onClick={onModelSetup}>{t("modelTestSave")}</button>
       <button type="button" className="btn-primary" onClick={save}>{t("save")}</button>
@@ -1058,6 +1087,11 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
         : <div className="settings-list">
             {(engines ?? []).map((e, i) => (
               <div key={i} className={`settings-list-item${e.enabled ? "" : " is-off"}`}>
+                <label className="field"><span>{t("searchProvider")}</span>
+                  <select value={e.provider || "template"} onChange={ev => updateEngine(i, { provider: ev.target.value })}>
+                    {SEARCH_PROVIDER_KEYS.map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </label>
                 <label className="field"><span>{t("searchName")}</span>
                   <input value={e.name} onChange={ev => updateEngine(i, { name: ev.target.value })}
                     autoCapitalize="none" autoCorrect="off" spellCheck={false} />
@@ -1066,6 +1100,12 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
                   <input value={e.urlTemplate} onChange={ev => updateEngine(i, { urlTemplate: ev.target.value })}
                     autoCapitalize="none" autoCorrect="off" spellCheck={false} />
                 </label>
+                {SEARCH_KEY_PROVIDERS.has((e.provider || "template").toLowerCase()) && (
+                  <label className="field"><span>{t("searchApiKey")}</span>
+                    <input type="password" value={e.apiKey || ""} onChange={ev => updateEngine(i, { apiKey: ev.target.value })}
+                      placeholder={t("searchApiKeyPlaceholder")} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+                  </label>
+                )}
                 <div className="settings-card-actions">
                   <label className="settings-switch">
                     <input type="checkbox" checked={e.enabled} onChange={ev => updateEngine(i, { enabled: ev.target.checked })} />
@@ -1091,6 +1131,11 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
           {SEARCH_PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
       </label>
+      <label className="field"><span>{t("searchProvider")}</span>
+        <select value={searchDraft.provider} onChange={ev => setSearchDraft({ ...searchDraft, provider: ev.target.value })}>
+          {SEARCH_PROVIDER_KEYS.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </label>
       <label className="field"><span>{t("searchName")}</span>
         <input value={searchDraft.name} onChange={ev => setSearchDraft({ ...searchDraft, name: ev.target.value })}
           placeholder={t("searchNamePlaceholder")} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
@@ -1099,6 +1144,12 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
         <input value={searchDraft.urlTemplate} onChange={ev => setSearchDraft({ ...searchDraft, urlTemplate: ev.target.value })}
           placeholder={t("searchUrlPlaceholder")} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
       </label>
+      {SEARCH_KEY_PROVIDERS.has(searchDraft.provider) && (
+        <label className="field"><span>{t("searchApiKey")}</span>
+          <input type="password" value={searchDraft.apiKey} onChange={ev => setSearchDraft({ ...searchDraft, apiKey: ev.target.value })}
+            placeholder={t("searchApiKeyPlaceholder")} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>
+      )}
       <p className="settings-card-note">{t("searchTemplateHint")}</p>
       {searchPreset === "googlecse" && <p className="settings-card-note">{t("searchGoogleCseNote")}</p>}
       <div className="settings-card-actions">
@@ -1126,23 +1177,34 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
             {/* 这一层返回即关闭设置；顶栏与子页、模型向导完全一致。 */}
             <SettingsHead title={t("settings")} backLabel={t("back")} onBack={onClose} />
             <div className="settings-body settings-body-home">
-              {homeItems.map((item) => (
-                <button key={item.key} type="button" className="settings-home-item" onClick={() => onNavigate(item.key)}>
-                  <span className="settings-home-icon" style={{ background: item.tint + "22", color: item.tint }}>
-                    <Icon name={item.icon} size={16} />
-                  </span>
-                  <span className="settings-home-text">
-                    <span className="settings-home-title">{item.title}</span>
-                    <span className="settings-home-sub">{item.sub}</span>
-                  </span>
-                  {item.badge && (
-                    <span className={`settings-home-badge badge-${item.badgeTone ?? "count"}`}>
-                      {item.badge === "ok" ? <Icon name="check" size={11} strokeWidth={2.6} /> : item.badge}
-                    </span>
-                  )}
-                  <span className="settings-home-chevron"><Icon name="chevron-right" size={13} /></span>
-                </button>
-              ))}
+              {homeGroups.map((group) => {
+                const items = homeItems.filter((item) => item.group === group.id);
+                if (items.length === 0) return null;
+                return (
+                  <section key={group.id} className="settings-home-group">
+                    <h3 className="settings-group-label">{group.label}</h3>
+                    <div className="settings-home-card">
+                      {items.map((item) => (
+                        <button key={item.key} type="button" className="settings-home-item" onClick={() => onNavigate(item.key)}>
+                          <span className="settings-home-icon" style={{ background: item.tint + "22", color: item.tint }}>
+                            <Icon name={item.icon} size={18} />
+                          </span>
+                          <span className="settings-home-text">
+                            <span className="settings-home-title">{item.title}</span>
+                            <span className="settings-home-sub">{item.sub}</span>
+                          </span>
+                          {item.badge && (
+                            <span className={`settings-home-badge badge-${item.badgeTone ?? "count"}`}>
+                              {item.badge === "ok" ? <Icon name="check" size={11} strokeWidth={2.6} /> : item.badge}
+                            </span>
+                          )}
+                          <span className="settings-home-chevron"><Icon name="chevron-right" size={15} /></span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           </>
         ) : subPages[page]}

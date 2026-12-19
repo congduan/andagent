@@ -85,6 +85,48 @@ class WebSearchEngineTest {
         assertNull(validateTemplate(SEARX_TEMPLATE))
     }
 
+    @Test fun apiProvidersRequireKeyAndAllowCustomHttpsEndpoint() {
+        assertNotNull(validateEngine(CustomEngine("T", "", provider = "tavily")))
+        assertNull(validateEngine(CustomEngine("T", "", provider = "tavily", apiKey = "k")))
+        assertNotNull(validateEngine(CustomEngine("T", "http://proxy.example/search", provider = "brave", apiKey = "k")))
+        assertNull(validateEngine(CustomEngine("T", "https://proxy.example/search", provider = "brave", apiKey = "k")))
+        assertNotNull(validateEngine(CustomEngine("T", "", provider = "unknown", apiKey = "k")))
+    }
+
+    @Test fun parsesStructuredProviderResponses() {
+        val tavily = """{"results":[{"title":"T1","url":"https://a.example/1","content":"snippet one"}]}"""
+        assertEquals("T1", parseProviderResults("tavily", tavily, "Tavily", 5).first().title)
+        val brave = """{"web":{"results":[{"title":"B1","url":"https://b.example/1","description":"brave desc"}]}}"""
+        assertEquals("brave desc", parseProviderResults("brave", brave, "Brave", 5).first().snippet)
+        val serper = """{"organic":[{"title":"S1","link":"https://s.example/1","snippet":"serper snip"}]}"""
+        assertEquals("S1", parseProviderResults("serper", serper, "Serper", 5).first().title)
+        val exa = """{"results":[{"title":"E1","url":"https://e.example/1","text":"exa body"}]}"""
+        assertEquals("exa body", parseProviderResults("exa", exa, "Exa", 5).first().snippet)
+    }
+
+    @Test fun tavilyProviderSendsBearerAndParsesResults() = runBlocking {
+        val config = """[{"name":"Tavily","urlTemplate":"","provider":"tavily","apiKey":"tvly-test","enabled":true,"isDefault":true}]"""
+        var method = ""
+        var url = ""
+        var auth = ""
+        var payload = ""
+        val tool = WebSearchTool(
+            name = "web_search",
+            engineStore = storeReturning(config),
+            apiFetcher = { m, u, h, b ->
+                method = m; url = u; auth = h["Authorization"].orEmpty(); payload = b.orEmpty()
+                """{"results":[{"title":"Kotlin","url":"https://kotlinlang.org/","content":"lang"}]}"""
+            },
+        )
+        val out = tool.execute(argsOf("query" to "kotlin"))
+        assertEquals("POST", method)
+        assertEquals("https://api.tavily.com/search", url)
+        assertEquals("Bearer tvly-test", auth)
+        assertTrue(payload.contains("\"query\":\"kotlin\""))
+        assertEquals("Tavily", firstEngine(out))
+        assertNull(firstFallbackFrom(out))
+    }
+
     @Test fun buildUrlEncodesQueryAndKeepsRestIntact() {
         assertEquals(
             "https://searx.example/search?q=a+b%26c&format=json",

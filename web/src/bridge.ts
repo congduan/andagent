@@ -2,7 +2,6 @@ import { currentLanguage, translate } from "./i18n";
 import { appConfirm, appRichConfirm, buildDecisionSpec, cancelConfirmDialog, type DecisionParts } from "./ConfirmDialog";
 import { loadConfirmMode } from "./confirmMode";
 import { TOOL_DESTRUCTIVE, TOOL_META } from "./toolMeta";
-import { waitForMainFrameToken } from "./settingBridge";
 // significant_motion (R84) 会主动阻塞等待硬件触发，最长 300s，必须走长任务超时。
 // cell_scan (R113) 主动扫网最长 180s（+20s 收尾），必须走长任务超时。
 const LONG_TASK_TOOLS = new Set(["ssh_download", "ssh_upload", "ssh_exec", "significant_motion", "adb_shell", "adb_pull", "adb_push", "adb_screencap", "adb_screencast", "adb_record", "otg_transfer", "cell_scan",
@@ -194,8 +193,6 @@ export interface DeeplinkDetail {
 }
 
 interface AndroidBridge {
-  /** R110-review 必修项①：资源中心唯一入口，args JSON 内携带主帧 __token。 */
-  resource_hub_call?(raw: string): string;
   getSettings(): string;
   memoryPrompt?(query: string): string;
   memoryCall?(name: string, argsJson: string): string;
@@ -288,63 +285,6 @@ interface AndroidBridge {
   uiStatus?(): string;
   uiScreenMetrics?(): string;
   webReload?(): string;
-}
-
-export interface ResourceItem {
-  kind: string; id: string; title: string; subtitle: string; aliveSince: number | null; canClose: boolean; offline?: boolean;
-}
-
-/**
- * R110-review 必修项①：资源中心调用唯一通道，携带仅注入主帧的 __token。
- * 与 settingBridge.ts 同款错误处理：无桥 / 凭证未注入 / 桥抛异常 → undefined；
- * 桥返回 ERROR: 前缀 → console.warn，但仍返回原始串（如实交给上层展示）。
- */
-async function resourceHubCall(args: Record<string, unknown>): Promise<string | undefined> {
-  const fn = bridge()?.resource_hub_call;
-  if (typeof fn !== "function") return undefined;
-  const token = await waitForMainFrameToken();
-  if (!token) return undefined; // 主帧凭证未注入，禁止发起调用
-  let raw: string;
-  try {
-    raw = fn(JSON.stringify({ ...args, __token: token }));
-  } catch (e) {
-    console.warn("resource_hub_call failed", e);
-    return undefined;
-  }
-  if (typeof raw !== "string" || !raw) return undefined;
-  if (raw.startsWith("ERROR:")) console.warn(`resource_hub_call rejected: ${raw.slice(6).trim()}`);
-  return raw;
-}
-
-/**
- * 资源快照：显式区分「读取失败」与「当前没有资源」。
- * 原生 list 失败返回 "ERROR: ..."、主帧凭证未注入/无桥返回 undefined、payload
- * 非法都会置 failed=true —— 面板据此显示错误态与重试，而不是谎报空态。
- */
-export async function resourceHubSnapshot(): Promise<{ items: ResourceItem[]; failed: boolean; reason?: string }> {
-  const raw = await resourceHubCall({ action: "list" });
-  // 失败透传原始原因（凭证无效 / 读取失败：xxx / 无桥 / 凭证未注入），
-  // 面板错误态显示具体文案而不是笼统「读取失败」——真机排障需要。
-  if (raw === undefined) return { items: [], failed: true, reason: "主帧凭证未注入或桥不可用" };
-  if (raw.startsWith("ERROR:")) return { items: [], failed: true, reason: raw.slice(6).trim() };
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? { items: parsed as ResourceItem[], failed: false } : { items: [], failed: true, reason: "payload 非数组" };
-  } catch {
-    return { items: [], failed: true, reason: "payload 解析失败" };
-  }
-}
-
-/** 只要列表的旧入口：失败时为空数组（需区分失败请用 resourceHubSnapshot）。 */
-export async function resourceHubList(): Promise<ResourceItem[]> {
-  return (await resourceHubSnapshot()).items;
-}
-
-export async function resourceHubClose(kind: string, id: string, confirmedOffline?: boolean): Promise<string> {
-  // R133c-review 必修项①：close 请求携带确认时的 offline 状态（仅 ADB 消费），
-  // 原生执行时状态若已翻转，返回 CHANGED: 前缀，面板如实提示。
-  const raw = await resourceHubCall({ action: "close", kind, id, confirmed_offline: confirmedOffline });
-  return raw ?? "ERROR: 资源中心不可用";
 }
 
 declare global {

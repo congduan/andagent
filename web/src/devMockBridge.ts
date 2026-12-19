@@ -10,7 +10,7 @@
  *   - 权限、主题、语言、UI 命令、KV、导出
  *
  * 刻意不实现的部分（设置页会显示「仅能在 App 内使用」，与无桥预览一致）：
- * `kvSettingCall`（secure/engines 主帧凭证通道）、`resource_hub_call`、
+ * `kvSettingCall`（secure/engines 主帧凭证通道）、
  * `externalState*`、`sshCredential*`。真实能力请用 chrome://inspect 调真机验证。
  *
  * 关闭：启动时设 `VITE_ANDAGENT_MOCK_BRIDGE=0`，即回到「无桥」预览。

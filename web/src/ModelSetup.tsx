@@ -80,8 +80,10 @@ export function ModelSetup({ settings, onboarding, onClose, onSave, closing }: P
       />
       <div className="settings-body">
         <div className="model-intro"><h3>{t(onboarding ? "modelSetupHeading" : "connectModel")}</h3><p>{t("modelSetupNote")}</p></div>
-        <ModelFields settings={draft} onChange={update} disabled={busy} />
-        {busy && <p className="settings-card-note" role="status">{t("modelTesting")}</p>}
+        <div className="settings-card settings-card-form">
+          <ModelFields settings={draft} onChange={update} disabled={busy} />
+          {busy && <p className="settings-card-note" role="status">{t("modelTesting")}</p>}
+        </div>
       </div>
       <footer className="settings-foot model-setup-foot">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void run(true)}>{t("modelTestSave")}</button>

@@ -42,7 +42,7 @@ import { ImageLightbox } from "./ImageLightbox";
 import { CopyMenu, selectedText, useLongPress, type CopyMenuAction } from "./CopyMenu";
 import { Icon } from "./icons";
 import { SshTransferHost } from "./SshTransferCard";
-import { ResourceHubPanel } from "./ResourceHubPanel";
+import { SettingsHead } from "./SettingsHead";
 import { Drawer } from "./Drawer";
 import { appConfirm, appPrompt, ConfirmDialog, PromptDialog } from "./ConfirmDialog";
 import { batchConversationMarkdown, conversationMarkdown, hasExportableMessages } from "./exportConversation";
@@ -929,11 +929,6 @@ export default function App() {
   // 不退场期间改 onboarding 标记：标题在滑出过程中不能变；下次打开由 openModelSetup 重置。
   const closeModelSetup = useCallback(() => { dismissModelSetup(); setShowModelSetup(false); }, []);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [resourceHubAnchor, setResourceHubAnchor] = useState<{ x: number; y: number } | null>(null);
-  const resourceHubOpen = resourceHubAnchor !== null;
-  // 无按钮锚点时贴屏幕右上角：x 语义是面板右边缘，y 是顶栏下沿。
-  const setResourceHubOpen = (open: boolean) =>
-    setResourceHubAnchor(open ? { x: window.innerWidth - 8, y: 56 } : null);
   // 顶栏「更多」菜单的位置（点按钮时按按钮矩形定位，点空白处收起）。
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   // 设置内部的子页也由 App 记账：子页多占一条 history 记录，返回时先回设置列表。
@@ -948,10 +943,9 @@ export default function App() {
   // 手势/按键先收起覆盖层，而不是退出 App。depth 由 backLayers 模块持久持有，
   // effect 重跑只做 attach + sync，不会把已压入的记录丢在栈里。
   const layerMgrRef = useRef<ReturnType<typeof createBackLayerManager> | null>(null);
-  const overlayRef = useRef({ showSettings, settingsOnSubpage, showModelSetup, drawerOpen, resourceHubOpen });
-  overlayRef.current = { showSettings, settingsOnSubpage, showModelSetup, drawerOpen, resourceHubOpen };
+  const overlayRef = useRef({ showSettings, settingsOnSubpage, showModelSetup, drawerOpen });
+  overlayRef.current = { showSettings, settingsOnSubpage, showModelSetup, drawerOpen };
   const closeTop = useCallback((): boolean => {
-    if (overlayRef.current.resourceHubOpen) { setResourceHubOpen(false); return true; }
     if (overlayRef.current.showModelSetup) { closeModelSetup(); return true; }
     // 设置子页优先于设置本身出栈，避免"一次返回关掉整个设置"。
     if (overlayRef.current.settingsOnSubpage) { setSettingsPage("home"); return true; }
@@ -964,9 +958,9 @@ export default function App() {
   useEffect(() => {
     const mgr = getLayerMgr();
     mgr.attach();
-    mgr.sync((showModelSetup ? 1 : 0) + (showSettings ? 1 : 0) + (settingsOnSubpage ? 1 : 0) + (drawerOpen ? 1 : 0) + (resourceHubOpen ? 1 : 0));
+    mgr.sync((showModelSetup ? 1 : 0) + (showSettings ? 1 : 0) + (settingsOnSubpage ? 1 : 0) + (drawerOpen ? 1 : 0));
     return () => mgr.detach();
-  }, [showSettings, settingsOnSubpage, showModelSetup, drawerOpen, resourceHubOpen]);
+  }, [showSettings, settingsOnSubpage, showModelSetup, drawerOpen]);
   // 卸载（页面销毁 / StrictMode 双挂载）时清空 history 栈，避免残留记录。
   useEffect(() => {
     getLayerMgr().attach();
@@ -1222,22 +1216,6 @@ export default function App() {
                 {/* 大脑图标代表模型：统一线性 SVG，不用 emoji。 */}
                 <Icon name="brain" size={14} />
               </button>
-              <button
-                type="button"
-                className={`head-chip ${resourceHubOpen ? "open" : ""}`}
-                title={t("resourceHub")}
-                aria-label={t("resourceHub")}
-                aria-haspopup="menu"
-                aria-expanded={resourceHubOpen}
-                onClick={(event) => {
-                  if (resourceHubOpen) { setResourceHubOpen(false); return; }
-                  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-                  // x 传按钮右边缘：面板据此右对齐按钮，避免硬编码偏移。
-                  setResourceHubAnchor({ x: rect.right, y: rect.bottom + 6 });
-                }}
-              >
-                <Icon name="puzzle" size={14} />
-              </button>
               {/* 会话切换时用 key 重置：面板收起，列表重新按新会话计算。 */}
               <MessageNav key={snapshot.sessionId} items={userInputs} />
               <button
@@ -1268,7 +1246,6 @@ export default function App() {
               </button>
             </div>
           </header>
-          {resourceHubOpen && <ResourceHubPanel anchor={resourceHubAnchor} onClose={() => setResourceHubAnchor(null)} />}
 
           {moreMenu && (
             <CopyMenu

@@ -163,15 +163,10 @@ class AgentBridge(
         .build()
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val activeTransfers = ConcurrentHashMap<String, ResourceItem>()
-    private val resourceObservedAt = ConcurrentHashMap<String, Long>()
 
     fun emitNotice(message: String) { emit(buildJsonObject { put("type", "notice"); put("message", message) }) }
 
     fun emitTransferProgress(event: SshTransferEvent) {
-        if (event.type == "ssh.transfer.done") activeTransfers.remove(event.key)
-        else activeTransfers.putIfAbsent(event.key, ResourceItem("ssh_transfer", event.key,
-            event.name, event.direction, System.currentTimeMillis()))
         emit(buildJsonObject {
             put("type", event.type); put("key", event.key); put("name", event.name)
             put("direction", event.direction); put("percent", event.percent)
@@ -303,112 +298,6 @@ class AgentBridge(
             }
         }
     }
-
-    /**
-     * R110-review 必修项①：资源中心唯一入口。此前 list/close 两个独立
-     * @JavascriptInterface 会被注入所有 iframe，canvas/HTML 卡片 sandbox、
-     * web_embed 跨源页可直调，绕过面板 appConfirm 关闭资源、读取连接元数据。
-     * 与 kvSettingCall 同模式：args JSON 内携带仅注入主帧 window 的 __token，
-     * ResourceHub.parseAction 做恒定时间比对，不符/解析失败立即拒绝，再按 action
-     * 分发到私有 list/close 路由（不再暴露给 iframe）。
-     */
-    @JavascriptInterface
-    fun resource_hub_call(raw: String): String {
-        val action = ResourceHub.parseAction(raw, settingToken) ?: return "ERROR: 资源中心凭证无效"
-        return when (action.action) {
-            "list" -> hubList()
-            "close" -> {
-                val kind = action.kind
-                val id = action.id
-                if (kind == null || id == null) "ERROR: 关闭操作缺少 kind/id"
-                else hubClose(kind, id, action.confirmedOffline)
-            }
-            else -> "ERROR: 未知操作"
-        }
-    }
-
-    private fun hubList(): String = runCatching {
-        // R110-review 建议项：传输异常退出不发 ssh.transfer.done 会永久残留，
-        // 快照前清理超过 24h 的陈旧条目（兜底，不依赖 done 事件）。
-        activeTransfers.values.removeAll { System.currentTimeMillis() - (it.aliveSince ?: 0L) > 24L * 3600 * 1000 }
-        val context = requireNotNull(appContext)
-        // Each source returns its own snapshot; no lock is held across source calls.
-        SshSessionPool.pruneDisconnected()
-        val ssh = SshSessionPool.registry.list().map {
-            ResourceItem("ssh", it.id, it.nickname ?: "${it.user}@${it.host}", "${it.host}:${it.port}", it.startedAt)
-        }
-        // R133c：资源中心显示【全部已保存目标】而非仅 live——连接断开后目标从面板
-        // 消失造成「资源不显示」（真机反馈）。subtitle 标注连接状态。
-        // R110-review 必修项②：id 用 AdbTarget.key（host:port），避免同 host
-        // 多端口时 React key 重复、close 经 registry.resolve 误关首项。
-        val adb = AdbSessionHub.registry.list().map { t ->
-            val alive = AdbSessionHub.isLive(t.key)
-            if (alive) {
-                // R133c：存活时长取真实连接建立时刻，不再每次快照归零。
-                ResourceItem("adb", t.key, t.host, "${t.host}:${t.port}（已连接）",
-                    aliveSince = AdbSessionHub.liveSinceOf(t.key))
-            } else {
-                // R133c：未连接目标 aliveSince 保持 null、offline=true，web 端不显示「已存活」。
-                ResourceItem("adb", t.key, t.host, "${t.host}:${t.port}（未连接）",
-                    aliveSince = null, offline = true)
-            }
-        }
-        val saf = SafTreeStore.list(context).map { ResourceItem("saf", it, it.substringAfterLast('/'), it) }
-        val embedded = if (embeddedResourceVisible()) listOf(ResourceItem("embedded", "browser", "WebView", "embedded")) else emptyList()
-        val transfer = activeTransfers.values.toList()
-        val scrcpy = if (AdbScrcpyService.isRunning()) listOf(ResourceItem("scrcpy", "service", "scrcpy", "投屏服务")) else emptyList()
-        val cron = CronStore(context).list().filter { it.enabled }.map {
-            ResourceItem("cron", it.id, it.name, it.schedule)
-        }
-        val groups = listOf(ssh, adb, saf, embedded, transfer, scrcpy, cron)
-        val keys = groups.flatten().map { "${it.kind}:${it.id}" }.toSet()
-        resourceObservedAt.keys.retainAll(keys)
-        ResourceHub.snapshot(groups.map { group -> group.map { item ->
-            // R133c：offline 项（未连接 ADB 目标）跳过回填，aliveSince 保持 null。
-            if (item.offline) item
-            else item.copy(aliveSince = item.aliveSince ?: resourceObservedAt.computeIfAbsent("${item.kind}:${item.id}") { System.currentTimeMillis() })
-        } })
-    }.getOrElse {
-        // 失败必须与“没有资源”区分：此前返回 "[]"，面板会把读取失败显示成空态。
-        "ERROR: 资源中心读取失败：${it.message ?: it.javaClass.simpleName}"
-    }
-
-    private fun hubClose(kind: String, id: String, confirmedOffline: Boolean? = null): String = runCatching {
-        val context = requireNotNull(appContext)
-        ResourceHub.close(kind, id, mapOf(
-            "ssh" to { ref ->
-                // closeByRef：先摘登记再断开，ref 同时支持 session_id 与 nickname。
-                if (SshSessionPool.closeByRef(ref) == null) "ERROR: SSH 会话不存在" else "OK"
-            },
-            "adb" to { id ->
-                // R133c：语义区分——live 目标「仅断开」保留已保存配置；未连接目标走
-                // disconnect 移除已保存目标（面板对 offline 项以「移除」文案+确认提示）。
-                // R133c-review 二轮必修项①：检查+选择+执行收进 AdbSessionHub.lock 原子完成，
-                // 消灭「确认基于面板快照、执行时 live 状态已翻转」的竞态；动作与确认不一致
-                // （确认断开却删了保存信息 / 确认移除却只断开）返回 CHANGED: 前缀，
-                // web toast 如实提示真实结果，不虚报一致。
-                AdbSessionHub.closeForHub(id, confirmedOffline)
-            },
-            "saf" to { uri ->
-                require(uri in SafTreeStore.list(context)) { "授权树不存在" }
-                val grant = context.contentResolver.persistedUriPermissions.firstOrNull { it.uri.toString() == uri }
-                if (grant != null) {
-                    val flags = (if (grant.isReadPermission) android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
-                        (if (grant.isWritePermission) android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                    if (flags != 0) context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), flags)
-                }
-                SafTreeStore.remove(context, uri); "OK"
-            },
-            "embedded" to { embeddedResourceClose(it) },
-            "ssh_transfer" to { key ->
-                if (!activeTransfers.containsKey(key)) "ERROR: 传输不存在" else {
-                    SshTransferCancel.request(key); "OK"
-                }
-            },
-            "scrcpy" to { AdbScrcpyService.stop(context) },
-            "cron" to { taskId -> cronToggle(taskId, false) },
-        ))
-    }.getOrElse { "ERROR: ${it.message}" }
 
     /* ------------------------- deep links (#14) ------------------------- */
 
