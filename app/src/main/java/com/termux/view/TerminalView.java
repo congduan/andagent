@@ -52,6 +52,9 @@ public final class TerminalView extends View {
 
     public TerminalViewClient mClient;
 
+    /** When > 0, measure at this exact width regardless of ScrollView's UNSPECIFIED width spec. */
+    private int mForcedWidthPx = 0;
+
     private TextSelectionCursorController mTextSelectionCursorController;
 
     private Handler mTerminalCursorBlinkerHandler;
@@ -459,6 +462,21 @@ public final class TerminalView extends View {
     /** Width of one monospace cell in px, used by host layouts that need a wide (no-wrap) canvas. */
     public float getFontWidth() {
         return mRenderer == null ? 0f : mRenderer.mFontWidth;
+    }
+
+    /** Force the view's measured width (0 = measure normally). Used with HorizontalScrollView no-wrap mode. */
+    public void setForcedWidth(int widthPx) {
+        if (mForcedWidthPx == widthPx) return;
+        mForcedWidthPx = widthPx;
+        requestLayout();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int widthSpec = mForcedWidthPx > 0
+            ? MeasureSpec.makeMeasureSpec(mForcedWidthPx, MeasureSpec.EXACTLY)
+            : widthMeasureSpec;
+        super.onMeasure(widthSpec, heightMeasureSpec);
     }
 
     @Override

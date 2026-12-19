@@ -282,6 +282,11 @@ class TerminalActivity : Activity() {
         prefs.writeAutoWrap(autoWrap)
         applyAutoWrap()
         updateWrapButton()
+        android.widget.Toast.makeText(
+            this,
+            if (autoWrap) getString(R.string.terminal_wrap_on_toast) else getString(R.string.terminal_wrap_off_toast),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
     }
 
     /**
@@ -298,17 +303,14 @@ class TerminalActivity : Activity() {
 
     private fun applyWrapLayout(binding: TabBinding) {
         val baseWidth = terminalContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val width = if (autoWrap) {
-            baseWidth
+        if (autoWrap) {
+            binding.view.setForcedWidth(0)
+            binding.scroll.scrollTo(0, 0)
         } else {
             val fontWidth = binding.view.fontWidth
-            if (fontWidth <= 0f) baseWidth else (fontWidth * WIDE_COLUMNS).toInt().coerceAtLeast(baseWidth)
+            val width = if (fontWidth <= 0f) baseWidth else (fontWidth * WIDE_COLUMNS).toInt().coerceAtLeast(baseWidth)
+            binding.view.setForcedWidth(width)
         }
-        val current = binding.view.layoutParams
-        if (current == null || current.width != width) {
-            binding.view.layoutParams = FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        if (autoWrap) binding.scroll.scrollTo(0, 0)
     }
 
     private fun updateWrapButton() {

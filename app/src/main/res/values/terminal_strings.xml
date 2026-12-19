@@ -11,6 +11,8 @@
     <string name="terminal_close">Close</string>
     <string name="terminal_wrap_label">Wrap</string>
     <string name="terminal_wrap_desc">Toggle auto-wrap</string>
+    <string name="terminal_wrap_on_toast">Auto-wrap on</string>
+    <string name="terminal_wrap_off_toast">Auto-wrap off — drag left/right to see the full line</string>
     <string name="terminal_not_ready">Embedded shell is not ready. Run termux_setup in Settings first.</string>
 
     <!-- R83②: font buttons, tab strip, extra keys row. -->
