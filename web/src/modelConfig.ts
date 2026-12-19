@@ -130,7 +130,7 @@ export async function testModel(settings: Settings, signal: AbortSignal): Promis
 export type VisionMode = "auto" | "on" | "off";
 
 const VISION_MODEL =
-  /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|o3|o4-mini|vision|pixtral|llava|internvl|minicpm-v|moondream|qvq|-vl\b|vl-|vl\d|glm-4v|glm-4\.1v|glm-4\.5v|claude|gemini|grok-2v|grok-4|step-1v|yi-vl|doubao-.*vision|deepseek[-_.]?(vl|ocr|omni|vision|multimodal)|janus)/i;
+  /(gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|o3|o4-mini|vision|pixtral|llava|internvl|minicpm-v|moondream|qvq|-vl\b|vl-|vl\d|glm-4v|glm-4\.1v|glm-4\.5v|claude|gemini|grok-2v|grok-4|step-1v|yi-vl|doubao-.*vision|deepseek[-_.a-z0-9]*flash|deepseek[-_.]?(vl|ocr|omni|vision|multimodal)|janus)/i;
 
 export function visionCapable(model: string, mode: string = "auto"): boolean {
   if (mode === "on") return true;

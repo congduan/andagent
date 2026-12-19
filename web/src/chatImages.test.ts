@@ -97,6 +97,8 @@ describe("visionCapable", () => {
     expect(visionCapable("deepseek-vl2")).toBe(true);
     expect(visionCapable("deepseek-ai/DeepSeek-VL2")).toBe(true);
     expect(visionCapable("deepseek-ocr")).toBe(true);
+    expect(visionCapable("deepseek-flash")).toBe(true);
+    expect(visionCapable("deepseek-v4.1-flash")).toBe(true);
     expect(visionCapable("deepseek-chat", "on")).toBe(true);
     expect(visionCapable("gpt-4o", "off")).toBe(false);
   });
