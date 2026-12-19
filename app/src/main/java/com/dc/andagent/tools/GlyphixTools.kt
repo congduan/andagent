@@ -220,9 +220,15 @@ class GlyphixInstallTool(
     override suspend fun execute(args: JsonObject): String {
         val raw = args.strArg("path") ?: return "ERROR: 缺少 path"
         val target = resolveGlyphixProjectDir(context, raw)
+        val isProjectDir = target.isDirectory && File(target, "src/manifest.json").isFile
+        if (!isProjectDir && !target.isFile) return "ERROR: 找不到 .pkg 文件：${target.absolutePath}"
+        if (args.strArg("confirm") != "true") {
+            val what = if (isProjectDir) "构建工程 ${target.name} 并安装到 OPPO Watch S 手表" else "把 ${target.name}（${target.length()} 字节）安装到 OPPO Watch S 手表"
+            return "CONFIRM_REQUIRED: 即将$what。请向用户确认后带 confirm=true 重试。"
+        }
         var pkg: File = target
         var builtNote = ""
-        if (target.isDirectory && File(target, "src/manifest.json").isFile) {
+        if (isProjectDir) {
             val outcome = toolchain.build(target, 180)
             if (!outcome.ok || outcome.pkgPath == null) return outcome.output
             pkg = File(outcome.pkgPath!!)
@@ -232,9 +238,6 @@ class GlyphixInstallTool(
         val head = runCatching { pkg.inputStream().use { val b = ByteArray(2); it.read(b); b } }.getOrNull()
         if (!com.dc.andagent.glyphix.GlyphixArchive.isPkgMagic(head)) {
             return "ERROR: ${pkg.name} 不是合法 Glyphix 包（魔数不是 CR）"
-        }
-        if (args.strArg("confirm") != "true") {
-            return "CONFIRM_REQUIRED: 即将把 ${pkg.name}（${pkg.length()} 字节）安装到 OPPO Watch S 手表。请向用户确认后带 confirm=true 重试。"
         }
         val info = client.ensureConnected()
         if (info.state != GlyphixMasClient.State.READY) return "ERROR: 侧载通道未就绪：${info.message}"
