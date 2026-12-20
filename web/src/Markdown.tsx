@@ -25,6 +25,18 @@ import { HtmlCard } from "./HtmlCard";
 function CodeBlock({ language, code, components: { Pre, Code } }: SyntaxHighlighterProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
   const kind = (language ?? "").toLowerCase();
   const isChart = ["chart", "photos", "image", "kv", "table", "json-tree", "geo", "audio", "video", "camera", "widget", "canvas", "live", "shader", "terminal", "mermaid", "svg", "a2ui", "html"].includes(kind);
 
@@ -96,8 +108,13 @@ function CodeBlock({ language, code, components: { Pre, Code } }: SyntaxHighligh
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
+      if (!mountedRef.current) return;
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (mountedRef.current) setCopied(false);
+      }, 1400);
     } catch {
       /* clipboard unavailable */
     }
