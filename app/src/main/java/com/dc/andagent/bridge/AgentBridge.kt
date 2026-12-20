@@ -49,6 +49,8 @@ import java.io.File
 import android.net.Uri
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.security.SecureRandom
 import java.security.MessageDigest
@@ -1117,7 +1119,7 @@ class AgentBridge(
 
     @JavascriptInterface
     fun toolExec(reqId: String, name: String, argsJson: String) {
-        val future = toolExecutor.submit {
+        val future = object : FutureTask<Unit>(Runnable {
             if (name == "widget_save_and_pin") {
                 val result = runCatching {
                     val args = JsonFixer.parseObject(argsJson)
@@ -1127,18 +1129,18 @@ class AgentBridge(
                     "已保存组件 $id。${WidgetApi.pin(context, id)}"
                 }.getOrElse { "ERROR: ${it.message ?: it.javaClass.simpleName}" }
                 emitToolResult(reqId, !result.startsWith("ERROR:"), result)
-                return@submit
+                return@Runnable
             }
             val tool = tools[name]
             if (tool == null) {
                 emitToolResult(reqId, false, "ERROR: unknown tool '$name'")
-                return@submit
+                return@Runnable
             }
             val args = runCatching {
                 JsonFixer.parseObject(argsJson.ifBlank { "{}" })
             }.getOrElse {
                 emitToolResult(reqId, false, "ERROR: bad arguments JSON: ${it.message}")
-                return@submit
+                return@Runnable
             }
             if (name == "ssh_download" || name == "ssh_upload" || name == "ssh_exec") {
                 val ref = args["session_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -1162,10 +1164,22 @@ class AgentBridge(
             }
             emitToolResult(reqId, !result.startsWith("ERROR:"), mediaPreviewResult(name, result))
             sshToolKeys.remove(reqId)
+        }, Unit) {
+            override fun done() {
+                // Completion, failure and cancellation all release the registry
+                // entry, without removing a newer task that reused the same id.
+                toolFutures.remove(reqId, this)
+            }
         }
+        // Register before execution so even an immediately completed task can
+        // remove itself; a one-time isDone check misses ordinary async finishes.
         toolFutures[reqId] = future
-        // 先注册再查完成态，堵住「任务瞬间跑完 + cancel 永远 miss」的窗口。
-        if (future.isDone) toolFutures.remove(reqId, future)
+        try {
+            toolExecutor.execute(future)
+        } catch (e: RejectedExecutionException) {
+            future.cancel(false) // also invokes done() when shutdown races submission
+            throw e
+        }
     }
 
     private fun mediaPreviewResult(toolName: String, raw: String): String {
