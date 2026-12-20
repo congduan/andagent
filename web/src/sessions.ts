@@ -57,8 +57,77 @@ function safeParse<T>(raw: string | null): T | null {
   }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function sortIndex(list: SessionMeta[]): SessionMeta[] {
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/**
+ * 持久化 JSON 的防御性 shape 校验与归一化（不改变磁盘格式与 key）。
+ *
+ * 旧版本兼容范围：
+ * - v1 单会话（`andagent.messages.v1`）：消息对象数组，首次读取一次性迁移；顶层非数组或无有效对象时按空会话处理。
+ * - R40 前多会话索引：`{ id, title, updatedAt }`（无 `usage`/`bodySource`/`rev`）。
+ * - R40+ 多会话索引：附带可选 `usage: { input, output }`。
+ * - 当前索引：附带可选跨后端标记 `bodySource?: "local"`、`rev?: number`。
+ *
+ * 坏数据处理策略：
+ * - 顶层非数组或非法 JSON：会话体按空会话 `[]` 处理；索引按空元数据 `[]` 处理（KV 索引损坏时优先回退有效本地索引）。
+ * - 索引数组内的坏条目（非对象、缺少或空白/非字符串 `id`）：丢弃；同 `id` 重复条目保留 `updatedAt` 更大者。
+ * - 有效 `id` 条目的错类型字段：非字符串 `title` 回退默认标题；非有限数 `updatedAt` 归零；非法 `usage`/`bodySource`/`rev` 丢弃。
+ * - 会话体数组内的非对象坏元素（`null`/原始值/嵌套数组）：过滤丢弃。
+ */
+function normalizeSessionMeta(item: unknown): SessionMeta | null {
+  if (!isPlainObject(item)) return null;
+  if (typeof item.id !== "string" || item.id.trim().length === 0) return null;
+  const title = typeof item.title === "string" ? item.title : translate("newChat");
+  const updatedAt =
+    typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt) ? item.updatedAt : 0;
+  const meta: SessionMeta = { id: item.id, title, updatedAt };
+  if (isPlainObject(item.usage)) {
+    const { input, output } = item.usage;
+    if (
+      typeof input === "number" &&
+      Number.isFinite(input) &&
+      typeof output === "number" &&
+      Number.isFinite(output)
+    ) {
+      meta.usage = { input, output };
+    }
+  }
+  if (item.bodySource === "local") {
+    meta.bodySource = "local";
+  }
+  if (typeof item.rev === "number" && Number.isFinite(item.rev) && item.rev > 0) {
+    meta.rev = item.rev;
+  }
+  return meta;
+}
+
+/** 解析并归一化索引 JSON；非法 JSON 或顶层非数组返回 `null`（区别于合法空数组 `[]`）。 */
+function parseIndexPayload(raw: string | null): SessionMeta[] | null {
+  const parsed = safeParse<unknown>(raw);
+  if (!Array.isArray(parsed)) return null;
+  const byId = new Map<string, SessionMeta>();
+  for (const item of parsed) {
+    const meta = normalizeSessionMeta(item);
+    if (!meta) continue;
+    const prev = byId.get(meta.id);
+    if (!prev || meta.updatedAt > prev.updatedAt) {
+      byId.set(meta.id, meta);
+    }
+  }
+  return sortIndex([...byId.values()]);
+}
+
+/** 解析并归一化会话消息体 JSON；非法 JSON 或顶层非数组返回 `null`。 */
+function parseMessagesPayload(raw: string | null): PiMessage[] | null {
+  const parsed = safeParse<unknown>(raw);
+  if (!Array.isArray(parsed)) return null;
+  return parsed.filter(isPlainObject);
 }
 
 /* ------------------------------- KV layer ------------------------------- */
@@ -125,8 +194,7 @@ function withRev(list: SessionMeta[], rev: number): SessionMeta[] {
 }
 
 function readRawLocalIndex(): SessionMeta[] | null {
-  const list = safeParse<SessionMeta[]>(localStorage.getItem(INDEX_KEY));
-  return Array.isArray(list) ? list : null;
+  return parseIndexPayload(localStorage.getItem(INDEX_KEY));
 }
 
 /**
@@ -165,7 +233,7 @@ function persistIndex(list: SessionMeta[]): SessionMeta[] {
     return sorted;
   }
   const kvRaw = kvRead(KV_INDEX_KEY);
-  const kvList = typeof kvRaw === "string" ? safeParse<SessionMeta[]>(kvRaw) : null;
+  const kvList = typeof kvRaw === "string" ? parseIndexPayload(kvRaw) : null;
   const localList = readRawLocalIndex();
   const kvRev = maxRev(kvList);
   const localRev = maxRev(localList);
@@ -205,19 +273,19 @@ function forget(key: string, localKey: string): void {
 /* ----------------------------- index loading ---------------------------- */
 
 function loadLocalIndex(): SessionMeta[] {
-  const list = safeParse<SessionMeta[]>(localStorage.getItem(INDEX_KEY));
-  if (Array.isArray(list)) {
-    // 明确落盘的空数组 "[]" 代表全部会话已删除，不再回退迁移旧版 LEGACY_KEY。
-    return list.length > 0 ? sortIndex(list) : [];
+  const list = parseIndexPayload(localStorage.getItem(INDEX_KEY));
+  if (list !== null) {
+    // 明确落盘的合法数组（含空数组 "[]"）直接返回，不再回退迁移旧版 LEGACY_KEY。
+    return list;
   }
   // One-time migration: adopt the v1 single-conversation history.
-  const legacy = safeParse<PiMessage[]>(localStorage.getItem(LEGACY_KEY));
-  if (legacy && Array.isArray(legacy) && legacy.length > 0) {
+  const legacy = parseMessagesPayload(localStorage.getItem(LEGACY_KEY));
+  if (legacy && legacy.length > 0) {
     // R144 review 必修项①：迁移写入也是落盘入口——旧版单会话历史可能带明文凭据，
     // 写入 SESSION_KEY / 索引标题前统一过 scrub 链（与 migrateToKv 同口径）。
     const counter: ScrubCounter = { replaced: 0 };
     const scrubbedLegacy = scrubValue(legacy, counter) as PiMessage[];
-    const firstUser = scrubbedLegacy.find((m) => m.role === "user");
+    const firstUser = scrubbedLegacy.find((m) => isPlainObject(m) && m.role === "user");
     const title = scrubSecretsInText(firstText(firstUser).slice(0, 24) || translate("pastChat")).text;
     const meta: SessionMeta = { id: newId(), title, updatedAt: Date.now() };
     localStorage.setItem(SESSION_KEY(meta.id), JSON.stringify(scrubbedLegacy));
@@ -254,7 +322,7 @@ function migrateToKv(): SessionMeta[] {
       migratable.push(meta);
       continue;
     }
-    const parsed = safeParse<PiMessage[]>(raw);
+    const parsed = parseMessagesPayload(raw);
     if (!parsed) {
       console.warn(`session KV migrate skipped (unparseable): ${meta.id}`);
       continue;
@@ -293,17 +361,18 @@ function loadIndex(): SessionMeta[] {
       ) {
         return [];
       }
-      const kvList = safeParse<SessionMeta[]>(kvRaw);
-      const localList = safeParse<SessionMeta[]>(localRaw);
-      if (Array.isArray(kvList)) {
+      const kvList = parseIndexPayload(kvRaw);
+      const localList = parseIndexPayload(localRaw);
+      if (kvList !== null) {
         // 向后兼容：旧记录无 rev 时两侧 maxRev 均为 0，保持 KV 优先；
         // 仅当本地镜像携带严格更高的 rev 时优先生效。
-        if (Array.isArray(localList) && maxRev(localList) > maxRev(kvList)) {
-          return sortIndex(localList);
+        if (localList !== null && maxRev(localList) > maxRev(kvList)) {
+          return localList;
         }
-        return sortIndex(kvList);
+        return kvList;
       }
-      if (Array.isArray(localList)) return sortIndex(localList);
+      if (localList !== null) return localList;
+      return [];
     }
     if (kvRaw === null) return migrateToKv();
   }
@@ -320,12 +389,12 @@ function loadSession(id: string): PiMessage[] {
       // 旧记录无 bodySource 字段时保持 KV 优先；仅当本地存在副本且索引明确标记
       // bodySource === "local" 时优先读取 localStorage（覆盖旧 KV 未删干净的场景）。
       if (localRaw !== null && loadIndex().find((m) => m.id === id)?.bodySource === "local") {
-        return safeParse<PiMessage[]>(localRaw) ?? [];
+        return parseMessagesPayload(localRaw) ?? [];
       }
-      return safeParse<PiMessage[]>(kvRaw) ?? [];
+      return parseMessagesPayload(kvRaw) ?? [];
     }
   }
-  return safeParse<PiMessage[]>(localRaw) ?? [];
+  return parseMessagesPayload(localRaw) ?? [];
 }
 
 function firstText(message: PiMessage | undefined): string {
@@ -490,7 +559,7 @@ export const SessionStore = {
     }
     // R144 review 二轮必修项：标题先脱敏再截断——首条用户消息可能含明文凭据
     // （如「连一下 password=abc123」），明文不得落进 andagent.sessions.index.v1。
-    const firstUser = messages.find((m) => m.role === "user");
+    const firstUser = messages.find((m) => isPlainObject(m) && m.role === "user");
     const scrubbedList = scrubValue([firstUser], { replaced: 0 }) as PiMessage[];
     const autoTitle = firstText(scrubbedList[0]).slice(0, 24) || translate("newChat");
     const existing = index.find((s) => s.id === id);
