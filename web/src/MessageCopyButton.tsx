@@ -6,9 +6,9 @@ import { useI18n } from "./i18n";
 /**
  * 消息底部的常驻复制按钮。
  * 点一次把整条消息文本写入剪贴板，1.4s 内显示「已复制」/「复制失败」。
- * align=end 用于右对齐的用户消息气泡，start 用于助手消息。
+ * 渲染为内联 span，便于与 token meta 行同行排布；空文本不渲染。
  */
-export function MessageCopyButton({ text, align = "start" }: { text: string; align?: "start" | "end" }) {
+export function MessageCopyButton({ text, className = "" }: { text: string; className?: string }) {
   const { t } = useI18n();
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   const timer = useRef<number | null>(null);
@@ -34,7 +34,7 @@ export function MessageCopyButton({ text, align = "start" }: { text: string; ali
 
   const label = state === "done" ? t("copied") : state === "failed" ? t("copyFailed") : t("copy");
   return (
-    <div className={`msg-copy-row${align === "end" ? " end" : ""}`}>
+    <span className={`msg-copy${className ? ` ${className}` : ""}`}>
       <button
         type="button"
         className={`msg-copy-btn${state === "done" ? " done" : state === "failed" ? " failed" : ""}`}
@@ -44,6 +44,6 @@ export function MessageCopyButton({ text, align = "start" }: { text: string; ali
         <Icon name={state === "done" ? "check" : "copy"} size={12} />
         <span>{label}</span>
       </button>
-    </div>
+    </span>
   );
 }

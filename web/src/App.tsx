@@ -80,15 +80,15 @@ function MessageMetaLine() {
   const running = useAuiState((state) => state.message.status?.type === "running");
   const meta = useMessageUsageMeta();
   if (running || !meta) return null;
-  if (meta.aborted) return <div className="msg-meta">{t("aborted")}</div>;
+  if (meta.aborted) return <span className="msg-meta">{t("aborted")}</span>;
   const input = meta.usage?.input ?? 0;
   const output = meta.usage?.output ?? 0;
   if (input <= 0 && output <= 0) return null;
   return (
-    <div className="msg-meta">
+    <span className="msg-meta">
       ↑{fmtTokens(input)} ↓{fmtTokens(output)}
       {meta.durationMs !== undefined && <> · {(meta.durationMs / 1000).toFixed(1)}s</>}
-    </div>
+    </span>
   );
 }
 
@@ -314,7 +314,7 @@ function UserMessage() {
             <MessagePrimitive.Parts components={{ Text: UserText, Image: UserImage }} />
           </div>
           {edited && <div className="user-edited">{t("editedMark")}</div>}
-          <MessageCopyButton text={text} align="end" />
+          <MessageCopyButton text={text} />
         </div>
       )}
       {menu && text && editing === null && (
@@ -444,8 +444,12 @@ function AssistantMessage() {
               <span className="stream-dot" />
             </span>
           ))}
-        <MessageMetaLine />
-        {!running && <MessageCopyButton text={text} />}
+        {!running && (
+          <div className="msg-foot">
+            <MessageMetaLine />
+            <MessageCopyButton text={text} />
+          </div>
+        )}
         <MessagePrimitive.Error>
           <div className="msg-error">{t("renderFailed")}</div>
         </MessagePrimitive.Error>
@@ -750,7 +754,7 @@ function Composer({
                     aria-label={t("removeImage")}
                     title={t("removeImage")}
                   >
-                    ×
+                    <Icon name="x" size={11} strokeWidth={2.4} />
                   </button>
                 </div>
               ))}
@@ -759,139 +763,116 @@ function Composer({
             {!vision && <div className="composer-attach-hint">{t("visionHint")}</div>}
           </div>
         )}
-        <div className="composer-row">
-          {hasKey && (
-            <div className="attach-wrap">
+        <ComposerPrimitive.Input
+          ref={inputRef as never}
+          className="composer-input"
+          placeholder={
+            voiceState === "recording"
+              ? t("inputRecording")
+              : voiceState === "transcribing"
+                ? t("inputTranscribing")
+                : hasKey
+                  ? t("inputPlaceholder")
+                  : t("modelInputUnconfigured")
+          }
+          minRows={1}
+          maxRows={6}
+          submitMode="enter"
+          // 触摸设备（手机输入法）按 Enter/换行键只换行，发送走发送按钮，
+          // 避免输入法组词时点换行被当成提交直接发出。
+          unstable_insertNewlineOnTouchEnter
+        />
+        <div className="composer-toolbar">
+          <div className="composer-tools-left">
+            {hasKey && (
+              <div className="attach-wrap">
+                <button
+                  type="button"
+                  className={`tool-btn attach-btn${attachMenu ? " open" : ""}`}
+                  onClick={() => setAttachMenu((open) => !open)}
+                  disabled={attaching || running}
+                  title={t("attachImage")}
+                  aria-label={t("attachImage")}
+                  aria-expanded={attachMenu}
+                >
+                  {attaching ? (
+                    <span className="stream-typing mic-typing" aria-hidden="true">
+                      <span className="stream-dot" />
+                      <span className="stream-dot" />
+                      <span className="stream-dot" />
+                    </span>
+                  ) : (
+                    <Icon name="plus" size={20} />
+                  )}
+                </button>
+                {attachMenu && (
+                  <>
+                    <div className="attach-backdrop" onClick={() => setAttachMenu(false)} />
+                    <div className="attach-menu" role="menu">
+                      <button type="button" role="menuitem" onClick={() => void pickFromGallery()}>
+                        <Icon name="image" size={15} />
+                        <span>{t("attachFromGallery")}</span>
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => void capturePhoto()}>
+                        <Icon name="camera" size={15} />
+                        <span>{t("attachCamera")}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="composer-tools-right">
+            {hasKey && (
               <button
                 type="button"
-                className={`attach-btn ${attachMenu ? "open" : ""}`}
-                onClick={() => setAttachMenu((open) => !open)}
-                disabled={attaching || running}
-                title={t("attachImage")}
-                aria-label={t("attachImage")}
-                aria-expanded={attachMenu}
+                className={`tool-btn mic-btn${voiceState === "recording" ? " recording" : ""}`}
+                onClick={onMicClick}
+                disabled={running || voiceState === "transcribing"}
+                title={voiceState === "recording" ? t("stopRecording") : t("voiceInput")}
+                aria-label={voiceState === "recording" ? t("stopRecording") : t("voiceInput")}
               >
-                {attaching ? (
+                {voiceState === "transcribing" ? (
                   <span className="stream-typing mic-typing" aria-hidden="true">
                     <span className="stream-dot" />
                     <span className="stream-dot" />
                     <span className="stream-dot" />
                   </span>
+                ) : voiceState === "recording" ? (
+                  <span className="mic-rec-dot" aria-hidden="true" />
                 ) : (
-                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none">
-                    <rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" strokeWidth="1.7" />
-                    <circle cx="8.5" cy="10" r="1.6" fill="currentColor" />
-                    <path d="M4.5 17.5 9.6 12.6a1.6 1.6 0 0 1 2.3 0l2.4 2.5 1.7-1.6a1.6 1.6 0 0 1 2.2 0l1.2 1.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                  <Icon name="mic" size={19} />
                 )}
               </button>
-              {attachMenu && (
-                <>
-                  <div className="attach-backdrop" onClick={() => setAttachMenu(false)} />
-                  <div className="attach-menu" role="menu">
-                    <button type="button" role="menuitem" onClick={() => void pickFromGallery()}>
-                      {t("attachFromGallery")}
-                    </button>
-                    <button type="button" role="menuitem" onClick={() => void capturePhoto()}>
-                      {t("attachCamera")}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-          {hasKey && (
-            <button
-              type="button"
-              className={`mic-btn ${voiceState === "recording" ? "recording" : ""}`}
-              onClick={onMicClick}
-              disabled={voiceState === "transcribing"}
-              title={voiceState === "recording" ? t("stopRecording") : t("voiceInput")}
-              aria-label={voiceState === "recording" ? t("stopRecording") : t("voiceInput")}
-            >
-              {voiceState === "transcribing" ? (
-                <span className="stream-typing mic-typing" aria-hidden="true">
-                  <span className="stream-dot" />
-                  <span className="stream-dot" />
-                  <span className="stream-dot" />
-                </span>
-              ) : (
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path
-                    d="M12 15a3.5 3.5 0 003.5-3.5V6a3.5 3.5 0 10-7 0v5.5A3.5 3.5 0 0012 15z"
-                    fill="currentColor"
-                  />
-                  <path
-                    d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3m-3.5 0h7"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                </svg>
-              )}
-            </button>
-          )}
-          <ComposerPrimitive.Input
-            ref={inputRef as never}
-            className="composer-input"
-            placeholder={
-              voiceState === "recording"
-                ? t("inputRecording")
-                : voiceState === "transcribing"
-                  ? t("inputTranscribing")
-                  : hasKey
-                    ? t("inputPlaceholder")
-                    : t("modelInputUnconfigured")
-            }
-            minRows={1}
-            maxRows={6}
-            submitMode="enter"
-            // 触摸设备（手机输入法）按 Enter/换行键只换行，发送走发送按钮，
-            // 避免输入法组词时点换行被当成提交直接发出。
-            unstable_insertNewlineOnTouchEnter
-          />
-          {running ? (
-            <button
-              type="button"
-              className="send-btn stop"
-              onClick={() => aui.thread.cancelRun()}
-              aria-label={t("stop")}
-            >
-              <span className="stop-square" />
-            </button>
-          ) : pendingImages.length > 0 ? (
-            // R88: 带图附件时自己接管发送（assistant-ui 把「无文字」视为空，按钮会禁用）。
-            <button
-              type="button"
-              className="send-btn"
-              onClick={sendWithImages}
-              aria-label={t("send")}
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none">
-                <path
-                  d="M22 2 2 9l9 4 4 9z"
-                  fill="currentColor"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          ) : (
-            <ComposerPrimitive.Send className="send-btn" aria-label={t("send")}>
-              {/* 纸飞机发送图标：单色平面飞机，尺寸与语音输入图标一致（18px） */}
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none">
-                <path
-                  d="M22 2 2 9l9 4 4 9z"
-                  fill="currentColor"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </ComposerPrimitive.Send>
-          )}
+            )}
+            {running ? (
+              <button
+                type="button"
+                className="send-btn stop"
+                onClick={() => aui.thread.cancelRun()}
+                aria-label={t("stop")}
+                title={t("stop")}
+              >
+                <span className="stop-square" />
+              </button>
+            ) : pendingImages.length > 0 ? (
+              // R88: 带图附件时自己接管发送（assistant-ui 把「无文字」视为空，按钮会禁用）。
+              <button
+                type="button"
+                className="send-btn"
+                onClick={sendWithImages}
+                aria-label={t("send")}
+                title={t("send")}
+              >
+                <Icon name="arrow-up" size={19} strokeWidth={2.4} />
+              </button>
+            ) : (
+              <ComposerPrimitive.Send className="send-btn" aria-label={t("send")} title={t("send")}>
+                <Icon name="arrow-up" size={19} strokeWidth={2.4} />
+              </ComposerPrimitive.Send>
+            )}
+          </div>
         </div>
       </ComposerPrimitive.Root>
     </div>
