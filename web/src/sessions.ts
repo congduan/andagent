@@ -21,6 +21,14 @@ export interface SessionMeta {
   updatedAt: number;
   /** R40: 会话 token 累计（input/output），保存时从助手消息 usage 求和。 */
   usage?: { input: number; output: number };
+  /**
+   * 可选跨后端一致性标记（向后兼容：旧记录无此字段按现有 KV 优先行为处理）：
+   * - `bodySource === "local"`：该会话体最近一次写 KV 失败并镜像到 localStorage，
+   *   即使旧 KV 记录未能删除，读取也优先取 localStorage；KV 写入恢复后清除。
+   * - `rev`：索引单调修订号，用于 KV 与 localStorage 索引并存时判定新旧。
+   */
+  bodySource?: "local";
+  rev?: number;
 }
 
 const INDEX_KEY = "andagent.sessions.index.v1";
@@ -55,6 +63,13 @@ function sortIndex(list: SessionMeta[]): SessionMeta[] {
 
 /* ------------------------------- KV layer ------------------------------- */
 
+/**
+ * 当索引被删空（`[]`）且 KV 写与删同时失败时，无法在空数组条目上附着 `rev`；
+ * 记录本次未能清除的旧 KV 原始串，仅在 KV 与 localStorage 仍精确匹配该快照时
+ * 让 `"[]"` 生效，避免跨会话或测试清理后残留误判。
+ */
+let staleKvIndexAfterEmptyDelete: string | null = null;
+
 /** `undefined` = 通道不可用/读失败，`null` = 确认不存在。 */
 function kvRead(key: string): string | null | undefined {
   const res = kvCall<KvGetResult>("kv_get", { namespace: KV_NS, key });
@@ -72,48 +87,128 @@ function kvWrite(key: string, payload: string): boolean {
   return res?.ok === true;
 }
 
-function writeLocal(entries: Pair[]): void {
-  for (const [, localKey, value] of entries) {
-    try {
-      localStorage.setItem(localKey, value);
-    } catch (e) {
-      console.warn("session persist failed", e);
-    }
+function kvDelete(key: string): boolean {
+  const res = kvCall<{ deleted?: boolean }>("kv_delete", { namespace: KV_NS, key });
+  return res?.deleted === true;
+}
+
+function writeLocalItem(localKey: string, value: string): boolean {
+  try {
+    localStorage.setItem(localKey, value);
+    return true;
+  } catch (e) {
+    console.warn("session persist failed", e);
+    return false;
   }
 }
 
-/** [KV 键, localStorage 键, 序列化后的值] */
-type Pair = [string, string, string];
+function removeLocalItem(localKey: string): void {
+  try {
+    localStorage.removeItem(localKey);
+  } catch {
+    /* ignore */
+  }
+}
+
+function maxRev(list: SessionMeta[] | null | undefined): number {
+  if (!Array.isArray(list)) return 0;
+  let max = 0;
+  for (const item of list) {
+    const rev = item?.rev;
+    if (typeof rev === "number" && Number.isFinite(rev) && rev > max) max = rev;
+  }
+  return max;
+}
+
+function withRev(list: SessionMeta[], rev: number): SessionMeta[] {
+  return list.map((meta) => ({ ...meta, rev }));
+}
+
+function readRawLocalIndex(): SessionMeta[] | null {
+  const list = safeParse<SessionMeta[]>(localStorage.getItem(INDEX_KEY));
+  return Array.isArray(list) ? list : null;
+}
 
 /**
- * 写入一组键值。KV 可用时写 KV；任一键失败（例如单值 64KB 上限）则把整组
- * 镜像进 localStorage，保证本次会话内容仍可读回，不会因超限丢消息。
+ * 写入单个会话体。KV 可用时优先写 KV；写失败（例如超 64KB 上限）时镜像进
+ * localStorage，并仅在本地镜像成功后尽力清理旧 KV 副本，同时返回 `bodySource: "local"`
+ * 标记以防旧 KV 删不掉时读回过期数据。KV 写恢复后清理此前产生的镜像副本。
  */
-function persist(entries: Pair[]): void {
+function persistBody(id: string, payload: string, wasLocal: boolean): { bodySource?: "local" } {
+  const localKey = SESSION_KEY(id);
   if (!hasKvBridge()) {
-    writeLocal(entries);
-    return;
+    writeLocalItem(localKey, payload);
+    return {};
   }
-  let ok = true;
-  for (const [key, , value] of entries) {
-    if (!kvWrite(key, value)) ok = false;
+  const kvKey = kvSessionKey(id);
+  if (kvWrite(kvKey, payload)) {
+    if (wasLocal) removeLocalItem(localKey);
+    return {};
   }
-  if (ok) return;
   console.warn("session KV persist failed, mirroring to localStorage");
-  writeLocal(entries);
+  if (!writeLocalItem(localKey, payload)) {
+    return wasLocal ? { bodySource: "local" } : {};
+  }
+  if (typeof kvRead(kvKey) === "string") kvDelete(kvKey);
+  return { bodySource: "local" };
+}
+
+/**
+ * 写入会话索引。KV 写失败时镜像到 localStorage 并递增可选 `rev` 字段，保证
+ * `loadIndex()` 在旧 KV 索引仍存在时优先读回新镜像；KV 写入恢复时以更高 `rev`
+ * 写回并清理此前产生的故障镜像（不动无 `rev` 的首次迁移备份）。
+ */
+function persistIndex(list: SessionMeta[]): SessionMeta[] {
+  const sorted = sortIndex([...list]);
+  if (!hasKvBridge()) {
+    writeLocalItem(INDEX_KEY, JSON.stringify(sorted));
+    return sorted;
+  }
+  const kvRaw = kvRead(KV_INDEX_KEY);
+  const kvList = typeof kvRaw === "string" ? safeParse<SessionMeta[]>(kvRaw) : null;
+  const localList = readRawLocalIndex();
+  const kvRev = maxRev(kvList);
+  const localRev = maxRev(localList);
+  const candidate =
+    sorted.length > 0 && (localRev > 0 || kvRev > 0)
+      ? withRev(sorted, Math.max(kvRev, localRev, maxRev(sorted)) + 1)
+      : sorted;
+  if (kvWrite(KV_INDEX_KEY, JSON.stringify(candidate))) {
+    staleKvIndexAfterEmptyDelete = null;
+    if (localRev > 0) removeLocalItem(INDEX_KEY);
+    return candidate;
+  }
+  console.warn("session KV persist failed, mirroring to localStorage");
+  if (sorted.length === 0) {
+    if (writeLocalItem(INDEX_KEY, "[]")) {
+      if (typeof kvRaw === "string") {
+        const deleted = kvDelete(KV_INDEX_KEY);
+        staleKvIndexAfterEmptyDelete = deleted ? null : kvRaw;
+      } else {
+        staleKvIndexAfterEmptyDelete = null;
+      }
+    }
+    return [];
+  }
+  const mirrored = withRev(sorted, Math.max(kvRev, localRev, maxRev(sorted)) + 1);
+  if (writeLocalItem(INDEX_KEY, JSON.stringify(mirrored))) {
+    staleKvIndexAfterEmptyDelete = null;
+  }
+  return mirrored;
 }
 
 function forget(key: string, localKey: string): void {
   if (hasKvBridge()) kvCall("kv_delete", { namespace: KV_NS, key });
-  localStorage.removeItem(localKey);
+  removeLocalItem(localKey);
 }
 
 /* ----------------------------- index loading ---------------------------- */
 
 function loadLocalIndex(): SessionMeta[] {
   const list = safeParse<SessionMeta[]>(localStorage.getItem(INDEX_KEY));
-  if (list && Array.isArray(list) && list.length > 0) {
-    return sortIndex(list);
+  if (Array.isArray(list)) {
+    // 明确落盘的空数组 "[]" 代表全部会话已删除，不再回退迁移旧版 LEGACY_KEY。
+    return list.length > 0 ? sortIndex(list) : [];
   }
   // One-time migration: adopt the v1 single-conversation history.
   const legacy = safeParse<PiMessage[]>(localStorage.getItem(LEGACY_KEY));
@@ -134,7 +229,8 @@ function loadLocalIndex(): SessionMeta[] {
 
 /**
  * 首次在 KV 模式下读取：把 localStorage 的会话复制到 KV（复制，不移动）。
- * 单个会话超限时跳过（读取时会回退 localStorage），索引仍写入以便列表完整。
+ * 单个会话超限时跳过（标记 `bodySource: "local"`，读取回退 localStorage），
+ * 索引仍写入以便列表完整；若 KV 中已存在该会话体则不以较旧本地副本覆盖。
  */
 function migrateToKv(): SessionMeta[] {
   const local = loadLocalIndex();
@@ -145,6 +241,13 @@ function migrateToKv(): SessionMeta[] {
   // 绝不把原文写进 KV（明文副本），跳过迁移、console.warn 记 id 并从迁移索引剔除。
   const migratable: SessionMeta[] = [];
   for (const meta of local) {
+    const kvKey = kvSessionKey(meta.id);
+    if (typeof kvRead(kvKey) === "string") {
+      const { bodySource: _drop, ...cleanMeta } = meta;
+      copied++;
+      migratable.push(cleanMeta);
+      continue;
+    }
     const raw = localStorage.getItem(SESSION_KEY(meta.id));
     if (!raw) {
       // 无本地会话体：保留索引条目（读取会回退 localStorage），不写 KV。
@@ -159,10 +262,15 @@ function migrateToKv(): SessionMeta[] {
     // 成功解析的记录照旧 scrub 后写入 KV。
     const counter: ScrubCounter = { replaced: 0 };
     const payload = JSON.stringify(scrubValue(parsed, counter));
-    if (kvWrite(kvSessionKey(meta.id), payload)) copied++;
-    else console.warn(`session KV migrate skipped: ${meta.id}`);
-    // 写入失败（如 >64KB）仍保留索引条目，读取会回退 localStorage。
-    migratable.push(meta);
+    if (kvWrite(kvKey, payload)) {
+      copied++;
+      const { bodySource: _drop, ...cleanMeta } = meta;
+      migratable.push(cleanMeta);
+    } else {
+      console.warn(`session KV migrate skipped: ${meta.id}`);
+      // 写入失败（如 >64KB）仍保留索引条目并标记本地来源，读取回退 localStorage。
+      migratable.push({ ...meta, bodySource: "local" });
+    }
   }
   // R144 修3：索引标题脱敏无条件——写入 KV_INDEX_KEY 前对全部 meta.title 过
   // scrubSecretsInText，不再只在成功复制会话体后才做（copied===0 也返回脱敏索引）。
@@ -175,12 +283,29 @@ function migrateToKv(): SessionMeta[] {
 
 function loadIndex(): SessionMeta[] {
   if (hasKvBridge()) {
-    const raw = kvRead(KV_INDEX_KEY);
-    if (typeof raw === "string") {
-      const list = safeParse<SessionMeta[]>(raw);
-      if (Array.isArray(list)) return sortIndex(list);
+    const kvRaw = kvRead(KV_INDEX_KEY);
+    if (typeof kvRaw === "string") {
+      const localRaw = localStorage.getItem(INDEX_KEY);
+      if (
+        staleKvIndexAfterEmptyDelete !== null &&
+        kvRaw === staleKvIndexAfterEmptyDelete &&
+        localRaw === "[]"
+      ) {
+        return [];
+      }
+      const kvList = safeParse<SessionMeta[]>(kvRaw);
+      const localList = safeParse<SessionMeta[]>(localRaw);
+      if (Array.isArray(kvList)) {
+        // 向后兼容：旧记录无 rev 时两侧 maxRev 均为 0，保持 KV 优先；
+        // 仅当本地镜像携带严格更高的 rev 时优先生效。
+        if (Array.isArray(localList) && maxRev(localList) > maxRev(kvList)) {
+          return sortIndex(localList);
+        }
+        return sortIndex(kvList);
+      }
+      if (Array.isArray(localList)) return sortIndex(localList);
     }
-    if (raw === null) return migrateToKv();
+    if (kvRaw === null) return migrateToKv();
   }
   return loadLocalIndex();
 }
@@ -188,11 +313,19 @@ function loadIndex(): SessionMeta[] {
 /* ------------------------------ session body ---------------------------- */
 
 function loadSession(id: string): PiMessage[] {
+  const localRaw = localStorage.getItem(SESSION_KEY(id));
   if (hasKvBridge()) {
-    const raw = kvRead(kvSessionKey(id));
-    if (typeof raw === "string") return safeParse<PiMessage[]>(raw) ?? [];
+    const kvRaw = kvRead(kvSessionKey(id));
+    if (typeof kvRaw === "string") {
+      // 旧记录无 bodySource 字段时保持 KV 优先；仅当本地存在副本且索引明确标记
+      // bodySource === "local" 时优先读取 localStorage（覆盖旧 KV 未删干净的场景）。
+      if (localRaw !== null && loadIndex().find((m) => m.id === id)?.bodySource === "local") {
+        return safeParse<PiMessage[]>(localRaw) ?? [];
+      }
+      return safeParse<PiMessage[]>(kvRaw) ?? [];
+    }
   }
-  return safeParse<PiMessage[]>(localStorage.getItem(SESSION_KEY(id))) ?? [];
+  return safeParse<PiMessage[]>(localRaw) ?? [];
 }
 
 function firstText(message: PiMessage | undefined): string {
@@ -302,7 +435,7 @@ function scrubAll(): { sessions: number; replaced: number } {
   let replaced = 0;
   // R144 review 二轮必修项：索引标题也要扫——旧版本可能在标题里留过明文。
   let indexDirty = false;
-  const index = loadIndex().map((meta) => {
+  let index = loadIndex().map((meta) => {
     const scrubbedTitle = scrubSecretsInText(meta.title);
     if (scrubbedTitle.replaced > 0) {
       indexDirty = true;
@@ -312,17 +445,29 @@ function scrubAll(): { sessions: number; replaced: number } {
     return meta;
   });
   if (indexDirty) {
-    persist([[KV_INDEX_KEY, INDEX_KEY, JSON.stringify(sortIndex(index))]]);
+    index = persistIndex(index);
   }
-  for (const meta of loadIndex()) {
+  let bodySourceDirty = false;
+  const nextIndex = index.map((meta) => {
     const messages = loadSession(meta.id);
-    if (!messages.length) continue;
+    if (!messages.length) return meta;
     const counter: ScrubCounter = { replaced: 0 };
     const cleaned = scrubValue(messages, counter);
-    if (counter.replaced === 0) continue;
-    persist([[kvSessionKey(meta.id), SESSION_KEY(meta.id), JSON.stringify(cleaned)]]);
+    if (counter.replaced === 0) return meta;
+    const wasLocal = meta.bodySource === "local";
+    const { bodySource } = persistBody(meta.id, JSON.stringify(cleaned), wasLocal);
     sessions += 1;
     replaced += counter.replaced;
+    if ((bodySource === "local") !== wasLocal) {
+      bodySourceDirty = true;
+      if (bodySource) return { ...meta, bodySource };
+      const { bodySource: _drop, ...rest } = meta;
+      return rest;
+    }
+    return meta;
+  });
+  if (bodySourceDirty) {
+    persistIndex(nextIndex);
   }
   return { sessions, replaced };
 }
@@ -356,25 +501,24 @@ export const SessionStore = {
         ? scrubSecretsInText(existing.title).text
         : existing?.title;
     const total = sumMessageUsage(messages);
-    const meta: SessionMeta = {
-      id,
-      title: existingTitle || autoTitle,
-      updatedAt: Date.now(),
-      usage: { input: total.input, output: total.output },
-    };
-    const next = [meta, ...index.filter((s) => s.id !== id)];
     // R144 review 必修项①：持久化前统一除密——工具调用参数（如 mqtt_pub/mqtt_sub 的
     // password、ssh_exec 的 key_passphrase）里命中密码/口令键名的值一律替换为
     // [REDACTED] 后再落盘（KvStore 与 localStorage 回退共用此路径）。聊天模型已在
     // 生成参数时被指引「凭据随调用传入」，落盘的是工具调用记录，不再保留明文。
     const scrubbed = scrubValue(messages, { replaced: 0 }) as PiMessage[];
-    persist([
-      [kvSessionKey(id), SESSION_KEY(id), JSON.stringify(scrubbed)],
-      [KV_INDEX_KEY, INDEX_KEY, JSON.stringify(next)],
-    ]);
+    const { bodySource } = persistBody(id, JSON.stringify(scrubbed), existing?.bodySource === "local");
+    const meta: SessionMeta = {
+      id,
+      title: existingTitle || autoTitle,
+      updatedAt: Date.now(),
+      usage: { input: total.input, output: total.output },
+      ...(bodySource ? { bodySource } : {}),
+    };
+    const next = [meta, ...index.filter((s) => s.id !== id)];
+    const saved = persistIndex(next);
     // KV 模式保留 localStorage 原始键（迁移备份），浏览器模式维持旧行为。
     if (!hasKvBridge()) localStorage.removeItem(LEGACY_KEY);
-    return sortIndex(next);
+    return saved;
   },
 
   rename(id: string, title: string): SessionMeta[] {
@@ -383,8 +527,7 @@ export const SessionStore = {
     // 同等对待——落盘前除密，防含 userinfo/密码的标题绕过 scrub 链。
     const safeTitle = scrubSecretsInText(title.trim()).text;
     const next = index.map((s) => (s.id === id ? { ...s, title: safeTitle || s.title } : s));
-    persist([[KV_INDEX_KEY, INDEX_KEY, JSON.stringify(next)]]);
-    return sortIndex(next);
+    return persistIndex(next);
   },
 
   remove(id: string): SessionMeta[] {
@@ -396,8 +539,7 @@ export const SessionStore = {
     if (removing.size === 0) return loadIndex();
     const index = loadIndex().filter((s) => !removing.has(s.id));
     for (const id of removing) forget(kvSessionKey(id), SESSION_KEY(id));
-    persist([[KV_INDEX_KEY, INDEX_KEY, JSON.stringify(index)]]);
-    return index;
+    return persistIndex(index);
   },
 
   /** R91.5: 对全部会话做一次明文密码除密（设置页按钮）。 */
