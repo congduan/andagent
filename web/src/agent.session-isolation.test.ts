@@ -26,20 +26,24 @@ const waitGate = (): Promise<void> =>
   });
 
 /** fake pi：progress 携带 initialMessages 后停在闸门，等测试操作会话再放行 final。 */
-vi.mock("./pi", () => ({
-  loadPi: async () => ({
-    stream: () => ({
-      async *[Symbol.asyncIterator]() {
-        // messages 是私有字段，测试经 snapshot 读取
-        yield { type: "progress", initialMessages: agentRef!.getSnapshot().messages };
-        await waitGate();
-        yield { type: "final", message: assistant("旧轮回复") };
-      },
-      // agent.ts 在事件循环结束后调 stream.result() 取最终消息
-      result: async () => assistant("旧轮回复"),
+vi.mock("./pi", async () => {
+  const pac = await import("@mariozechner/pi-agent-core");
+  return {
+    loadPi: async () => ({
+      ...pac,
+      stream: () => ({
+        async *[Symbol.asyncIterator]() {
+          // messages 是私有字段，测试经 snapshot 读取
+          yield { type: "progress", initialMessages: agentRef!.getSnapshot().messages };
+          await waitGate();
+          yield { type: "final", message: assistant("旧轮回复") };
+        },
+        // pi-agent-core 的循环在事件流结束后调 stream.result() 取最终消息
+        result: async () => assistant("旧轮回复"),
+      }),
     }),
-  }),
-}));
+  };
+});
 
 beforeEach(() => {
   localStorage.clear();

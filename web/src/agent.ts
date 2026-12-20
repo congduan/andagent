@@ -1,6 +1,6 @@
+import type { AgentEvent, AgentTool } from "@mariozechner/pi-agent-core";
 import type {
   AssistantMessage,
-  AssistantMessageEvent,
   Message as PiMessage,
   Model,
   Tool as PiTool,
@@ -1477,6 +1477,93 @@ function friendlyError(error: unknown): string {
   return raw.length > 600 ? raw.slice(0, 600) + "…" : raw;
 }
 
+
+/** 组装 systemPrompt（从原自研循环原样抽出，顺序与内容保持不变）。 */
+function buildSystemPrompt(settings: Settings, content: string): string {
+  const vision = visionCapable(settings.model, settings.visionMode);
+  return [
+    currentLanguage() === "en" ? LANGUAGE_GUIDE_EN : LANGUAGE_GUIDE,
+    settings.systemPrompt.trim(),
+    currentLanguage() === "en" ? "Local llama_generate uses a small on-device model. A 0.5B model is suited to formatting, classification, and light Q&A. State its limits honestly; do not present it as the primary model or claim its output is verified." : "本地 llama_generate 使用小型端侧模型。0.5B 适合格式化、分类和轻问答；如实告知能力边界，不冒充主模型，也不把生成内容当成已核实事实。",
+    memoryPrompt(content),
+    skillPrompt(),
+    currentLanguage() === "en" ? "Reflection: android_reflect can call only allowlisted methods of AudioManager, MediaRouter, CameraManager/CameraCharacteristics, SensorManager, PowerManager, ActivityManager, ConnectivityManager, Build/SystemClock, Settings.System/Global/Secure, TelephonyManager, DisplayManager, and PackageManager. See declared api_* tools; prefer dedicated tools." : "反射桥：android_reflect 仅能调用 AudioManager、MediaRouter、CameraManager/CameraCharacteristics、SensorManager、PowerManager、ActivityManager、ConnectivityManager、Build/SystemClock、Settings.System/Global/Secure、TelephonyManager、DisplayManager、PackageManager 的白名单方法。批量 api_* 工具见工具列表；优先用专门工具，反射用于长尾查询。",
+    currentLanguage() === "en" ? CHART_GUIDE_EN : CHART_GUIDE,
+    currentLanguage() === "en" ? LIVE_GUIDE_EN : LIVE_GUIDE,
+    currentLanguage() === "en" ? WEB_DEV_GUIDE_EN : WEB_DEV_GUIDE,
+    currentLanguage() === "en" ? HARDWARE_GUIDE_EN : HARDWARE_GUIDE,
+    currentLanguage() === "en" ? DOCS_GUIDE_EN : DOCS_GUIDE,
+    currentLanguage() === "en" ? NETWORK_GUIDE_EN : NETWORK_GUIDE,
+    currentLanguage() === "en" ? WIFI_GUIDE_EN : WIFI_GUIDE,
+    currentLanguage() === "en" ? A11Y_GUIDE_EN : A11Y_GUIDE,
+    currentLanguage() === "en" ? SSH_TRANSFER_GUIDE_EN : SSH_TRANSFER_GUIDE,
+    currentLanguage() === "en" ? SHORTCUT_GUIDE_EN : SHORTCUT_GUIDE,
+    currentLanguage() === "en" ? STORAGE_MEDIA_GUIDE_EN : STORAGE_MEDIA_GUIDE,
+    currentLanguage() === "en" ? ARCHIVE_GUIDE_EN : ARCHIVE_GUIDE,
+    currentLanguage() === "en" ? mediaContextGuideEn(vision) : mediaContextGuide(vision),
+    vision ? (currentLanguage() === "en" ? VISION_INPUT_GUIDE_EN : VISION_INPUT_GUIDE) : "",
+    currentLanguage() === "en" ? A2UI_GUIDE_EN : A2UI_GUIDE,
+    currentLanguage() === "en" ? GLYPHIX_GUIDE_EN : GLYPHIX_GUIDE,
+    currentLanguage() === "en" ? PERMISSION_GUIDE_EN : PERMISSION_GUIDE,
+    currentLanguage() === "en" ? SELF_EXT_GUIDE_EN : SELF_EXT_GUIDE,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * 带确认闸的工具执行：Kotlin 参数闸返回 CONFIRM_REQUIRED 时弹 a2ui 富决策卡，
+ * 用户允许后同参数 + confirm=true 自动重试；拒绝则把结果改写为拒绝文案。
+ * R106 这段逻辑原先内联在自研循环里，改用 pi-agent-core 的循环后收进工具执行器。
+ */
+async function execToolWithConfirm(
+  name: string,
+  args: Record<string, any>,
+  callId: string,
+  signal: AbortSignal,
+): Promise<{ ok: boolean; result: string }> {
+  const initial = await execTool(name, args, callId, undefined, signal);
+  if (!initial.result.startsWith("CONFIRM_REQUIRED:") || signal.aborted) return initial;
+  const summary = initial.result.slice("CONFIRM_REQUIRED:".length).trim().slice(0, 300);
+  const en = currentLanguage() === "en";
+  const parts: DecisionParts = {
+    cardTitle: en ? "Dangerous action" : "危险操作确认",
+    riskText: summary,
+    argsText: JSON.stringify({ tool: name, arguments: args }),
+    argsLabel: en ? "Full arguments" : "完整参数",
+    fallbackMessage: en
+      ? `Dangerous action${summary ? ": " + summary : ""}`
+      : `危险操作确认${summary ? "：" + summary : ""}`,
+  };
+  const specText = buildDecisionSpec(parts);
+  const approved =
+    specText === null
+      ? await appConfirm(parts.fallbackMessage)
+      : (await appRichConfirm(specText, parts.argsText, parts.argsLabel))?.decision === "confirm";
+  if (!approved) {
+    return { ok: false, result: `用户在确认弹窗中拒绝了本次操作。${summary ? `（${summary}）` : ""}` };
+  }
+  return execTool(name, { ...args, confirm: true }, callId, undefined, signal);
+}
+
+/** 把工具表映射成 pi-agent-core 的 AgentTool（执行仍走 Kotlin 桥 + 确认闸）。 */
+function buildAgentTools(signal: AbortSignal): AgentTool[] {
+  return uniqueToolsByName([...TOOL_DEFS, ...extensionTools()]).map((def) => ({
+    name: def.name,
+    description: def.description,
+    label: def.name,
+    parameters: def.parameters as unknown as AgentTool["parameters"],
+    execute: async (toolCallId: string, params: unknown) => {
+      const args = (params ?? {}) as Record<string, any>;
+      const result = await execToolWithConfirm(def.name, args, toolCallId, signal);
+      // 停止后未执行完的调用与旧循环一致：落 STOPPED_RESULT 且标 isError。
+      if (signal.aborted) throw new Error(STOPPED_RESULT);
+      if (!result.ok) throw new Error(result.result);
+      return { content: [{ type: "text" as const, text: result.result }], details: {} };
+    },
+  }));
+}
+
 export class AgentEngine {
   private messages: PiMessage[];
   private draft: Draft | null = null;
@@ -1802,190 +1889,140 @@ export class AgentEngine {
         this.finishAborted(pendingText);
         return;
       }
-      let rounds = 0;
-      let finished = false;
-      while (rounds < MAX_TOOL_ROUNDS) {
-        if (controller.signal.aborted) {
-          this.finishAborted(pendingText);
-          return;
-        }
-        rounds++;
-        const model = buildModel(this.settings);
-        const vision = visionCapable(this.settings.model, this.settings.visionMode);
-        const stream = pi.stream(
+      const model = buildModel(this.settings);
+      const vision = visionCapable(this.settings.model, this.settings.visionMode);
+      const systemPrompt = buildSystemPrompt(this.settings, content);
+      const tools = buildAgentTools(controller.signal);
+      // 循环由 pi-agent-core 驱动（runAgentLoopContinue）：本类只负责把事件映射回
+      // 既有 UI 草稿/会话消息，工具执行经 AgentTool.execute → Kotlin 桥。
+      const messagesSnapshot = this.messages.slice();
+      let liveText = "";
+      let liveThinking = "";
+      let liveTools: ToolView[] = [];
+      let roundStart = Date.now();
+      let turns = 0;
+      let aborted = false;
+      let failed: string | null = null;
+      let hitRoundLimit = false;
+
+      const appendMessage = (message: PiMessage) => {
+        if (sessionChanged()) return;
+        this.messages = [...this.messages, message];
+        this.persist();
+        this.emit();
+      };
+
+      await pi.runAgentLoopContinue(
+        { systemPrompt, messages: messagesSnapshot, tools },
+        {
           model,
-          {
-            systemPrompt: [
-              currentLanguage() === "en" ? LANGUAGE_GUIDE_EN : LANGUAGE_GUIDE,
-              this.settings.systemPrompt.trim(),
-              currentLanguage() === "en" ? "Local llama_generate uses a small on-device model. A 0.5B model is suited to formatting, classification, and light Q&A. State its limits honestly; do not present it as the primary model or claim its output is verified." : "本地 llama_generate 使用小型端侧模型。0.5B 适合格式化、分类和轻问答；如实告知能力边界，不冒充主模型，也不把生成内容当成已核实事实。",
-              memoryPrompt(content),
-              skillPrompt(),
-              currentLanguage() === "en" ? "Reflection: android_reflect can call only allowlisted methods of AudioManager, MediaRouter, CameraManager/CameraCharacteristics, SensorManager, PowerManager, ActivityManager, ConnectivityManager, Build/SystemClock, Settings.System/Global/Secure, TelephonyManager, DisplayManager, and PackageManager. See declared api_* tools; prefer dedicated tools." : "反射桥：android_reflect 仅能调用 AudioManager、MediaRouter、CameraManager/CameraCharacteristics、SensorManager、PowerManager、ActivityManager、ConnectivityManager、Build/SystemClock、Settings.System/Global/Secure、TelephonyManager、DisplayManager、PackageManager 的白名单方法。批量 api_* 工具见工具列表；优先用专门工具，反射用于长尾查询。",
-              currentLanguage() === "en" ? CHART_GUIDE_EN : CHART_GUIDE,
-              currentLanguage() === "en" ? LIVE_GUIDE_EN : LIVE_GUIDE,
-              currentLanguage() === "en" ? WEB_DEV_GUIDE_EN : WEB_DEV_GUIDE,
-              currentLanguage() === "en" ? HARDWARE_GUIDE_EN : HARDWARE_GUIDE,
-              currentLanguage() === "en" ? DOCS_GUIDE_EN : DOCS_GUIDE,
-              currentLanguage() === "en" ? NETWORK_GUIDE_EN : NETWORK_GUIDE,
-              currentLanguage() === "en" ? WIFI_GUIDE_EN : WIFI_GUIDE,
-              currentLanguage() === "en" ? A11Y_GUIDE_EN : A11Y_GUIDE,
-              currentLanguage() === "en" ? SSH_TRANSFER_GUIDE_EN : SSH_TRANSFER_GUIDE,
-              currentLanguage() === "en" ? SHORTCUT_GUIDE_EN : SHORTCUT_GUIDE,
-              currentLanguage() === "en" ? STORAGE_MEDIA_GUIDE_EN : STORAGE_MEDIA_GUIDE,
-              currentLanguage() === "en" ? ARCHIVE_GUIDE_EN : ARCHIVE_GUIDE,
-              currentLanguage() === "en" ? mediaContextGuideEn(vision) : mediaContextGuide(vision),
-              vision ? (currentLanguage() === "en" ? VISION_INPUT_GUIDE_EN : VISION_INPUT_GUIDE) : "",
-              currentLanguage() === "en" ? A2UI_GUIDE_EN : A2UI_GUIDE,
-              currentLanguage() === "en" ? GLYPHIX_GUIDE_EN : GLYPHIX_GUIDE,
-              currentLanguage() === "en" ? PERMISSION_GUIDE_EN : PERMISSION_GUIDE,
-              currentLanguage() === "en" ? SELF_EXT_GUIDE_EN : SELF_EXT_GUIDE,
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-            // Compact projection: base64 tool payloads never reach the prompt.
-            // R88: 图片附件的 base64 在这一步按路径补水（带缓存），消息本体只存路径。
-            // 视觉模型下再把最近工具结果里的缩略图补成 image part（仅模型副本）。
-            messages: hydrateChatImages(
+          convertToLlm: (messages) =>
+            hydrateChatImages(
               vision
-                ? attachToolImages(this.messages, toModelMessages(this.messages))
-                : toModelMessages(this.messages),
+                ? attachToolImages(messages as unknown as PiMessage[], toModelMessages(messages as unknown as PiMessage[]))
+                : toModelMessages(messages as unknown as PiMessage[]),
             ),
-            tools: uniqueToolsByName([...TOOL_DEFS, ...extensionTools()]),
+          getApiKey: () => this.settings.apiKey.trim() || "andagent-local",
+          shouldStopAfterTurn: (ctx) => {
+            if (controller.signal.aborted) return true;
+            if (turns < MAX_TOOL_ROUNDS) return false;
+            // 最后一轮仍发起了工具调用（旧循环此时 !finished）才算撞上限。
+            hitRoundLimit = ctx.toolResults.length > 0;
+            return true;
           },
-          {
+          toolExecution: "sequential",
+          maxRetries: 0,
+        },
+        async (event: AgentEvent) => {
+          if (sessionChanged()) {
+            controller.abort();
+            cancelAgentWork();
+            return;
+          }
+          if (event.type === "turn_start") {
+            roundStart = Date.now();
+            liveText = "";
+            liveThinking = "";
+            liveTools = [];
+          } else if (event.type === "turn_end") {
+            turns++;
+          } else if (event.type === "message_update") {
+            if (controller.signal.aborted) return;
+            const e = event.assistantMessageEvent;
+            if (e.type === "text_delta") {
+              liveText += e.delta;
+              pendingText = liveText;
+              this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
+              this.emit();
+            } else if (e.type === "thinking_delta") {
+              liveThinking += e.delta;
+              this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
+              this.emit();
+            } else if (e.type === "toolcall_start") {
+              const partial = e.partial.content[e.contentIndex];
+              if (partial?.type === "toolCall" && !liveTools.some((t) => t.id === partial.id)) {
+                liveTools = [
+                  ...liveTools,
+                  { id: partial.id, name: partial.name, args: {}, running: true },
+                ];
+                this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
+                this.emit();
+              }
+            } else if (e.type === "toolcall_end") {
+              const call = e.toolCall;
+              liveTools = liveTools.filter((t) => t.id !== call.id);
+              liveTools.push({
+                id: call.id,
+                name: call.name,
+                args: call.arguments ?? {},
+                running: true,
+              });
+              this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
+              this.emit();
+            }
+          } else if (event.type === "message_end") {
+            const message = event.message;
+            if (message.role === "assistant") {
+              if (controller.signal.aborted || message.stopReason === "aborted") {
+                aborted = true;
+                return;
+              }
+              if (message.stopReason === "error") {
+                failed = message.errorMessage || "模型流式返回错误";
+                return;
+              }
+              pendingText = "";
+              this.draft = null;
+              // R40: 每轮 final 是一条独立助手消息——usage 进会话累计，
+              // 耗时（本轮流开始→final 到手）挂在消息对象上随会话持久化。
+              addUsage(this.sessionUsage, message.usage);
+              (message as { durationMs?: number }).durationMs = Date.now() - roundStart;
+              appendMessage(message);
+            } else if (message.role === "toolResult") {
+              appendMessage(message);
+            }
+          }
+        },
+        controller.signal,
+        (m, ctx, opts) =>
+          pi.stream(m, ctx, {
+            ...opts,
             // pi-ai's OpenAI client requires a nonempty key even when the
             // local server has no authentication. This is only a placeholder.
             apiKey: this.settings.apiKey.trim() || "andagent-local",
             baseUrl: model.baseUrl,
             signal: controller.signal,
             maxRetries: 0,
-          },
-        );
+          }),
+      );
 
-        let liveText = "";
-        let liveThinking = "";
-        let liveTools: ToolView[] = [];
-        const roundStart = Date.now();
-        for await (const event of stream as AsyncIterable<AssistantMessageEvent>) {
-          // 停止后不再继续消费流事件（原生请求已 cancel，但已排队的行还会到达）。
-          if (controller.signal.aborted) break;
-          if (event.type === "text_delta") {
-            liveText += event.delta;
-            pendingText = liveText;
-            this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
-            this.emit();
-          } else if (event.type === "thinking_delta") {
-            liveThinking += event.delta;
-            this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
-            this.emit();
-          } else if (event.type === "toolcall_start") {
-            const partial = event.partial.content[event.contentIndex];
-            if (partial?.type === "toolCall" && !liveTools.some((t) => t.id === partial.id)) {
-              liveTools = [
-                ...liveTools,
-                { id: partial.id, name: partial.name, args: {}, running: true },
-              ];
-              this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
-              this.emit();
-            }
-          } else if (event.type === "toolcall_end") {
-            const call = event.toolCall;
-            liveTools = liveTools.filter((t) => t.id !== call.id);
-            liveTools.push({
-              id: call.id,
-              name: call.name,
-              args: call.arguments ?? {},
-              running: true,
-            });
-            this.draft = { text: liveText, thinking: liveThinking, tools: liveTools };
-            this.emit();
-          }
-        }
-
-        // 停止时不再等 result()（流可能仍挂在原生回包上），直接收尾。
-        if (controller.signal.aborted) {
-          this.finishAborted(pendingText);
-          return;
-        }
-        const final = await stream.result();
-        if (controller.signal.aborted || final.stopReason === "aborted") {
-          this.finishAborted(pendingText);
-          return;
-        }
-        if (final.stopReason === "error") {
-          throw new Error(final.errorMessage || "模型流式返回错误");
-        }
-
-        pendingText = "";
-        this.draft = null;
-        // R40: 每轮 final 是一条独立助手消息——usage 进会话累计，
-        // 耗时（本轮流开始→final 到手）挂在消息对象上随会话持久化。
-        addUsage(this.sessionUsage, final.usage);
-        (final as { durationMs?: number }).durationMs = Date.now() - roundStart;
-        if (sessionChanged()) return; // 会话已删除/切换：本轮作废
-        this.messages = [...this.messages, final];
-        this.persist();
-        this.emit();
-
-        const toolCalls = final.content.filter((part): part is ToolCall => part.type === "toolCall");
-        if (final.stopReason !== "toolUse" || toolCalls.length === 0) {
-          finished = true;
-          break;
-        }
-
-        for (const call of toolCalls) {
-          if (controller.signal.aborted) break;
-          // signal 让工具在停止时立刻结算，而不是等 60s/30min 超时。
-          let result = await execTool(
-            call.name,
-            call.arguments ?? {},
-            call.id,
-            undefined,
-            controller.signal,
-          );
-          // R106: CONFIRM_REQUIRED → a2ui 富决策卡。工具名 + 全参数全文、风险摘要
-          // 一并展示；用户选「允许执行」→ 同参数 + confirm=true 自动重试；
-          // 取消/拒绝/停止 → 结果改写为「用户拒绝」，AI 不再自作主张重试。
-          if (result.result.startsWith("CONFIRM_REQUIRED:") && !controller.signal.aborted) {
-            const summary = result.result.slice("CONFIRM_REQUIRED:".length).trim().slice(0, 300);
-            const args = { ...(call.arguments ?? {}) };
-            const en = currentLanguage() === "en";
-            const parts: DecisionParts = {
-              cardTitle: en ? "Dangerous action" : "危险操作确认",
-              riskText: summary,
-              argsText: JSON.stringify({ tool: call.name, arguments: call.arguments ?? {} }),
-              argsLabel: en ? "Full arguments" : "完整参数",
-              fallbackMessage: en
-                ? `Dangerous action${summary ? ": " + summary : ""}`
-                : `危险操作确认${summary ? "：" + summary : ""}`,
-            };
-            const specText = buildDecisionSpec(parts);
-            // R106 fallback: spec 构造失败（parse 不过的极端情况）→ 回落纯文本 appConfirm。
-            const approved = specText === null
-              ? await appConfirm(parts.fallbackMessage)
-              : (await appRichConfirm(specText, parts.argsText, parts.argsLabel))?.decision === "confirm";
-            if (approved) {
-              args.confirm = true;
-              result = await execTool(call.name, args, call.id, undefined, controller.signal);
-            } else {
-              result = { ok: false, result: `用户在确认弹窗中拒绝了本次操作。${summary ? `（${summary}）` : ""}` };
-            }
-          }
-          if (sessionChanged()) return; // 会话已删除/切换：本轮作废
-          const aborted = controller.signal.aborted;
-          this.recordToolResult(call, aborted ? STOPPED_RESULT : result.result, aborted || !result.ok);
-          if (aborted) break;
-        }
-        if (controller.signal.aborted) {
-          // 停止时尚未执行的 toolCall 也要落一个中断结果，否则卡片一直转圈。
-          for (const call of toolCalls) this.recordToolResult(call, STOPPED_RESULT, true);
-          return;
-        }
-
+      if (sessionChanged()) return; // 会话已删除/切换：本轮作废，不写入新会话
+      if (aborted || controller.signal.aborted) {
+        this.finishAborted(pendingText);
+        return;
       }
-
-      if (!finished) {
+      if (failed) throw new Error(failed);
+      if (hitRoundLimit) {
         this.error = `工具调用达到 ${MAX_TOOL_ROUNDS} 轮上限，已停止。如需继续可说「继续」。`;
       }
     } catch (e) {

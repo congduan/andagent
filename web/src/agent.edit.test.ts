@@ -26,16 +26,20 @@ const assistant = (text: string): AssistantMessage => ({
 });
 
 let replyText = "新回复";
-vi.mock("./pi", () => ({
-  loadPi: async () => ({
-    stream: () => ({
-      async *[Symbol.asyncIterator]() {
-        yield { type: "text_delta", delta: replyText };
-      },
-      result: async () => assistant(replyText),
+vi.mock("./pi", async () => {
+  const pac = await import("@mariozechner/pi-agent-core");
+  return {
+    loadPi: async () => ({
+      ...pac,
+      stream: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield { type: "text_delta", delta: replyText };
+        },
+        result: async () => assistant(replyText),
+      }),
     }),
-  }),
-}));
+  };
+});
 
 const testSettings = (): typeof DEFAULT_SETTINGS => ({
   ...DEFAULT_SETTINGS,

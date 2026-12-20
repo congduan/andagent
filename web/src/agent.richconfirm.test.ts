@@ -29,15 +29,19 @@ vi.mock("./bridge", async (importOriginal) => {
   return { ...actual, execTool: state.execTool };
 });
 
-vi.mock("./pi", () => ({
-  loadPi: async () => ({
-    stream: () => ({
-      // 本轮无需流式事件；final 一律经 result() 返回。
-      async *[Symbol.asyncIterator]() {},
-      result: async () => state.results.shift(),
+vi.mock("./pi", async () => {
+  const pac = await import("@mariozechner/pi-agent-core");
+  return {
+    loadPi: async () => ({
+      ...pac,
+      stream: () => ({
+        // 本轮无需流式事件；final 一律经 result() 返回。
+        async *[Symbol.asyncIterator]() {},
+        result: async () => state.results.shift(),
+      }),
     }),
-  }),
-}));
+  };
+});
 
 const usage = {
   input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
@@ -46,7 +50,7 @@ const usage = {
 
 const toolUseMessage = () => ({
   role: "assistant",
-  content: [{ type: "toolCall", id: "t1", name: "file_write", arguments: { path: "/sdcard/x" } }],
+  content: [{ type: "toolCall", id: "t1", name: "file_write", arguments: { path: "/sdcard/x", content: "x" } }],
   api: "openai-completions",
   provider: "custom",
   model: "test",

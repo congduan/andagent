@@ -30,19 +30,23 @@ type StreamCall = {
 };
 let calls: StreamCall[] = [];
 
-vi.mock("./pi", () => ({
-  loadPi: async () => ({
-    stream: (model: { input: string[] }, ctx: { messages: Array<{ role: string; content: unknown }> }) => {
-      calls.push({ model, messages: ctx.messages });
-      return {
-        async *[Symbol.asyncIterator]() {
-          yield { type: "text_delta", delta: "收到" };
-        },
-        result: async () => assistant("收到"),
-      };
-    },
-  }),
-}));
+vi.mock("./pi", async () => {
+  const pac = await import("@mariozechner/pi-agent-core");
+  return {
+    loadPi: async () => ({
+      ...pac,
+      stream: (model: { input: string[] }, ctx: { messages: Array<{ role: string; content: unknown }> }) => {
+        calls.push({ model, messages: ctx.messages });
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: "text_delta", delta: "收到" };
+          },
+          result: async () => assistant("收到"),
+        };
+      },
+    }),
+  };
+});
 
 const settings = () => ({
   ...DEFAULT_SETTINGS,
