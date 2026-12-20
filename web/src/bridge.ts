@@ -778,6 +778,13 @@ function executeNativeTool(
     }
     timer = window.setTimeout(() => {
       settle({ ok: false, result: LONG_TASK_TOOLS.has(name) ? "ERROR: 长任务超时（30min）" : "ERROR: 工具执行超时（60s）" });
+      // Settle locally first: a synchronous cancellation result must not
+      // replace the timeout, and an unavailable bridge must not strand it.
+      try {
+        b.cancelTool?.(id);
+      } catch {
+        /* older/detached bridge */
+      }
     }, timeoutMs);
     toolPending.set(id, { resolve: settle, timer });
     signal?.addEventListener("abort", onAbort, { once: true });
