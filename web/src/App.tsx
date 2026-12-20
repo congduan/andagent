@@ -41,6 +41,7 @@ import { importChatImage, MAX_CHAT_IMAGES, type ChatImage } from "./chatImages";
 import { ImageLightbox } from "./ImageLightbox";
 import { CopyMenu, selectedText, useLongPress, type CopyMenuAction } from "./CopyMenu";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { UserMessageActions } from "./UserMessageActions";
 import { Icon } from "./icons";
 import { SshTransferHost } from "./SshTransferCard";
 import { SettingsHead } from "./SettingsHead";
@@ -268,22 +269,21 @@ function UserMessage() {
   const [editing, setEditing] = useState<string | null>(null);
   const longPress = useLongPress((x, y) => setMenu({ x, y }));
 
-  const actions: CopyMenuAction[] =
-    engine && !running
-      ? [
-          { icon: "pencil", label: t("editMessage"), onClick: () => setEditing(text) },
-          {
-            icon: "refresh",
-            label: t("retryMessage"),
-            onClick: () => {
-              void (async () => {
-                if (!(await appConfirm(t("retryConfirm")))) return;
-                void engine.retryFrom(messageId);
-              })();
-            },
-          },
-        ]
-      : [];
+  const startEdit = () => setEditing(text);
+  const retry = () => {
+    if (!engine) return;
+    void (async () => {
+      if (!(await appConfirm(t("retryConfirm")))) return;
+      void engine.retryFrom(messageId);
+    })();
+  };
+  const canEdit = !!engine && !running;
+  const actions: CopyMenuAction[] = canEdit
+    ? [
+        { icon: "pencil", label: t("editMessage"), onClick: startEdit },
+        { icon: "refresh", label: t("retryMessage"), onClick: retry },
+      ]
+    : [];
 
   const submitEdit = (value: string) => {
     if (!engine) return;
@@ -314,7 +314,7 @@ function UserMessage() {
             <MessagePrimitive.Parts components={{ Text: UserText, Image: UserImage }} />
           </div>
           {edited && <div className="user-edited">{t("editedMark")}</div>}
-          <MessageCopyButton text={text} />
+          <UserMessageActions text={text} canEdit={canEdit} onEdit={startEdit} onRetry={retry} />
         </div>
       )}
       {menu && text && editing === null && (

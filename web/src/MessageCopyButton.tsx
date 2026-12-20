@@ -37,7 +37,7 @@ export function MessageCopyButton({ text, className = "" }: { text: string; clas
     <span className={`msg-copy${className ? ` ${className}` : ""}`}>
       <button
         type="button"
-        className={`msg-copy-btn${state === "done" ? " done" : state === "failed" ? " failed" : ""}`}
+        className={`msg-action-btn${state === "done" ? " done" : state === "failed" ? " failed" : ""}`}
         onClick={() => void onCopy()}
         aria-label={label}
       >

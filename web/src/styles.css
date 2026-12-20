@@ -604,17 +604,30 @@ button:disabled {
   display: none;
 }
 
-/* 消息底部常驻复制按钮（用户气泡与助手回复通用）。 */
+/* 消息底部操作行（复制 / 编辑 / 重试）与复制按钮（用户气泡与助手回复通用）。 */
 .msg-copy {
   display: inline-flex;
   margin-top: 2px;
 }
 
-.msg-foot .msg-copy {
+.msg-foot .msg-copy,
+.msg-actions .msg-copy {
   margin-top: 0;
 }
 
-.msg-copy-btn {
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 2px;
+  min-height: 22px;
+}
+
+.msg-actions.end {
+  justify-content: flex-end;
+}
+
+.msg-action-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -630,17 +643,17 @@ button:disabled {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.msg-copy-btn:hover,
-.msg-copy-btn:active {
+.msg-action-btn:hover,
+.msg-action-btn:active {
   background: var(--panel-2);
   color: var(--text);
 }
 
-.msg-copy-btn.done {
+.msg-action-btn.done {
   color: var(--accent);
 }
 
-.msg-copy-btn.failed {
+.msg-action-btn.failed {
   color: var(--danger);
 }
 
