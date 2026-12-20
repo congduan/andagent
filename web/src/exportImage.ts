@@ -645,9 +645,21 @@ export function paintOps(ctx: CanvasRenderingContext2D, ops: ImageOp[]): void {
 }
 
 function measureWith(ctx: CanvasRenderingContext2D): Measure {
+  // One export only; cap both entry count and text length so large transcripts
+  // cannot turn the measurement cache into another copy of their contents.
+  const widths = new Map<string, number>();
+  let currentFont = "";
   return (text, style) => {
-    ctx.font = style;
-    return ctx.measureText(text).width;
+    const key = text.length <= 256 ? `${style}\0${text}` : null;
+    const cached = key === null ? undefined : widths.get(key);
+    if (cached !== undefined) return cached;
+    if (currentFont !== style) {
+      ctx.font = style;
+      currentFont = style;
+    }
+    const width = ctx.measureText(text).width;
+    if (key !== null && widths.size < 1024) widths.set(key, width);
+    return width;
   };
 }
 
@@ -665,30 +677,39 @@ function blobToDataUrl(blob: Blob): Promise<string> {
  */
 export async function renderConversationImage(sections: LongImageSection[], title: string): Promise<string> {
   const probe = document.createElement("canvas");
-  const probeCtx = probe.getContext("2d");
-  if (!probeCtx) return `ERROR: ${translate("canvasUnavailable")}`;
-
-  const generatedAt = Date.now();
-  const layout = layoutLongImage(sections, { title, generatedAt, measure: measureWith(probeCtx) });
+  let layout: LongImageLayout;
+  try {
+    const probeCtx = probe.getContext("2d");
+    if (!probeCtx) return `ERROR: ${translate("canvasUnavailable")}`;
+    layout = layoutLongImage(sections, { title, generatedAt: Date.now(), measure: measureWith(probeCtx) });
+  } finally {
+    probe.width = probe.height = 0;
+  }
   if (layout.height > LONG_IMAGE_MAX_HEIGHT) {
     return `ERROR: ${translate("longImageTooLong", { height: LONG_IMAGE_MAX_HEIGHT })}`;
   }
 
   const ratio = pixelRatio(layout.height);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(layout.width * ratio);
-  canvas.height = Math.round(layout.height * ratio);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return `ERROR: ${translate("canvasUnavailable")}`;
+  try {
+    canvas.width = Math.round(layout.width * ratio);
+    canvas.height = Math.round(layout.height * ratio);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return `ERROR: ${translate("canvasUnavailable")}`;
 
-  ctx.scale(ratio, ratio);
-  ctx.fillStyle = palette(resolvedTheme() === "dark").bg;
-  ctx.fillRect(0, 0, layout.width, layout.height);
-  paintOps(ctx, layout.ops);
+    ctx.scale(ratio, ratio);
+    ctx.fillStyle = palette(resolvedTheme() === "dark").bg;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+    paintOps(ctx, layout.ops);
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return `ERROR: ${translate("pngEncodeFailed")}`;
-  return blobToDataUrl(blob);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return `ERROR: ${translate("pngEncodeFailed")}`;
+    return blobToDataUrl(blob);
+  } finally {
+    // toBlob has finished; release the backing bitmap before base64 conversion
+    // and the native save, including all error/unsupported-context paths.
+    canvas.width = canvas.height = 0;
+  }
 }
 
 /** 文件名用的时间戳：20261108-153012。 */
