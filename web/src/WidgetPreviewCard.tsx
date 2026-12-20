@@ -342,19 +342,23 @@ function networkValues(): Record<string, string> {
   return { connected: String(navigator.onLine) };
 }
 
-async function execFlat(name: string): Promise<Record<string, string>> {
-  const result = await execTool(name, {});
+async function execFlat(name: string, signal: AbortSignal): Promise<Record<string, string>> {
+  const result = await execTool(name, {}, undefined, undefined, signal);
   if (!result.ok || result.result.startsWith("ERROR:")) throw new Error(result.result);
   const parsed: unknown = JSON.parse(result.result);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${name} ${translate("widgetNoJsonObject")}`);
   return flatten(parsed as Record<string, unknown>);
 }
 
-async function systemValues(system: string): Promise<Record<string, string>> {
+async function systemValues(
+  system: string,
+  readFlat: (name: string) => Promise<Record<string, string>>,
+  signal: AbortSignal,
+): Promise<Record<string, string>> {
   switch (system) {
     case "BATTERY":
     case "BATTERY_DETAIL": {
-      const flat = await execFlat("battery_detail");
+      const flat = await readFlat("battery_detail");
       if (system === "BATTERY") {
         return {
           percent: flat.percent ?? "",
@@ -365,10 +369,10 @@ async function systemValues(system: string): Promise<Record<string, string>> {
       return flat;
     }
     case "STEPS_TODAY":
-      return execFlat("steps_today");
+      return readFlat("steps_today");
     case "DEVICE_INFO": {
       // Mirrors SystemSources: a single "text" field with the raw tool output.
-      const result = await execTool("device_info", {});
+      const result = await execTool("device_info", {}, undefined, undefined, signal);
       if (!result.ok || result.result.startsWith("ERROR:")) throw new Error(result.result);
       return { text: result.result };
     }
@@ -387,6 +391,7 @@ async function scriptValues(
   source: SourceSpec,
   battery: number | null,
   collected: Record<string, Record<string, string>>,
+  signal: AbortSignal,
 ): Promise<Record<string, string>> {
   const nested = (values: Record<string, Record<string, string>>) =>
     Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v]));
@@ -398,7 +403,7 @@ async function scriptValues(
   var out = (typeof refresh === 'function') ? refresh(ctx) : null;
   return JSON.stringify(out === null || out === undefined ? {} : out);
 })()`;
-  const result = await execTool("js_eval", { script: program });
+  const result = await execTool("js_eval", { script: program }, undefined, undefined, signal);
   if (!result.ok || result.result.startsWith("ERROR:")) throw new Error(result.result);
   // js_eval JSON.stringify's the last expression → our returned string is encoded once more.
   const inner: unknown = JSON.parse(result.result);
@@ -556,31 +561,40 @@ export function WidgetPreviewCard({ code }: { code: string }) {
   // Resolve data sources once per spec (live values where available).
   useEffect(() => {
     if (!spec) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Scope the cache to this resolution: bindings and sources share a snapshot,
+    // but a new spec always gets fresh device data (including after a failure).
+    const requests = new Map<string, Promise<Record<string, string>>>();
+    const readFlat = (name: string) => {
+      let request = requests.get(name);
+      if (!request) {
+        request = execFlat(name, signal);
+        requests.set(name, request);
+      }
+      return request;
+    };
     const data = spec.data?.sources ?? {};
     (async () => {
       let batteryValue: number | null = null;
       if (needsBattery || Object.values(data).some((s) => s.system === "BATTERY" || s.system === "BATTERY_DETAIL")) {
         try {
-          const result = await execTool("battery_detail", {});
-          if (result.ok && !result.result.startsWith("ERROR:")) {
-            const percent = (JSON.parse(result.result) as { percent?: unknown }).percent;
-            const n = Number(percent);
-            batteryValue = Number.isFinite(n) ? Math.round(n) : null;
-          }
+          const flat = await readFlat("battery_detail");
+          const n = Number(flat.percent);
+          batteryValue = Number.isFinite(n) ? Math.round(n) : null;
         } catch {
           batteryValue = null;
         }
       }
       const collected: Record<string, Record<string, string>> = {};
       for (const [key, source] of Object.entries(data)) {
-        if (cancelled) return;
+        if (signal.aborted) return;
         if (source.type === "HTTP") continue; // placeholder note covers it
         let values: Record<string, string> | null = null;
         try {
           if (source.type === "STATIC") values = source.value;
-          else if (source.type === "SYSTEM") values = await systemValues(source.system ?? "");
-          else if (source.type === "SCRIPT") values = await scriptValues(source, batteryValue, collected);
+          else if (source.type === "SYSTEM") values = await systemValues(source.system ?? "", readFlat, signal);
+          else if (source.type === "SCRIPT") values = await scriptValues(source, batteryValue, collected, signal);
         } catch {
           values = null;
         }
@@ -593,13 +607,13 @@ export function WidgetPreviewCard({ code }: { code: string }) {
               : null;
         if (picked) collected[key] = picked;
       }
-      if (!cancelled) {
+      if (!signal.aborted) {
         setSources(collected);
         setBattery(batteryValue);
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [spec, needsBattery]);
 
