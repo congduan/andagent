@@ -592,6 +592,46 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* 消息底部常驻复制按钮（用户气泡与助手回复通用）。 */
+.msg-copy-row {
+  display: flex;
+  margin-top: 2px;
+}
+
+.msg-copy-row.end {
+  justify-content: flex-end;
+}
+
+.msg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.msg-copy-btn:hover,
+.msg-copy-btn:active {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.msg-copy-btn.done {
+  color: var(--accent);
+}
+
+.msg-copy-btn.failed {
+  color: var(--danger);
+}
+
 .assistant-body {
   min-width: 0;
 }

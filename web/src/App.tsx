@@ -40,6 +40,7 @@ import {
 import { importChatImage, MAX_CHAT_IMAGES, type ChatImage } from "./chatImages";
 import { ImageLightbox } from "./ImageLightbox";
 import { CopyMenu, selectedText, useLongPress, type CopyMenuAction } from "./CopyMenu";
+import { MessageCopyButton } from "./MessageCopyButton";
 import { Icon } from "./icons";
 import { SshTransferHost } from "./SshTransferCard";
 import { SettingsHead } from "./SettingsHead";
@@ -313,6 +314,7 @@ function UserMessage() {
             <MessagePrimitive.Parts components={{ Text: UserText, Image: UserImage }} />
           </div>
           {edited && <div className="user-edited">{t("editedMark")}</div>}
+          <MessageCopyButton text={text} align="end" />
         </div>
       )}
       {menu && text && editing === null && (
@@ -443,6 +445,7 @@ function AssistantMessage() {
             </span>
           ))}
         <MessageMetaLine />
+        {!running && <MessageCopyButton text={text} />}
         <MessagePrimitive.Error>
           <div className="msg-error">{t("renderFailed")}</div>
         </MessagePrimitive.Error>
