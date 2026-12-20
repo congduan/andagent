@@ -52,6 +52,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.security.SecureRandom
 import java.security.MessageDigest
 
@@ -975,51 +977,109 @@ class AgentBridge(
     /**
      * Server-side speech-to-text: POST the recorded file to
      * <baseUrl>/audio/transcriptions (OpenAI-compatible), return the text.
-     * Runs on OkHttp's dispatcher; result comes back via the tool channel
-     * semantics (single JSON payload event, not SSE).
+     * Registered in [toolFutures] (and its OkHttp [Call] in [calls]) so
+     * [cancelTool] / [shutdown] can abort queued or in-flight requests, and
+     * every failure path (file check, request construction, network I/O)
+     * emits a tool result so JS never hangs until the 120s timeout.
      */
     @JavascriptInterface
     fun transcribeAudio(reqId: String, filePath: String, language: String) {
-        toolExecutor.execute {
-            val file = java.io.File(filePath)
-            if (!file.exists() || file.length() == 0L) {
-                emitToolResult(reqId, false, "ERROR: 音频文件不存在或为空: $filePath")
-                return@execute
-            }
-            val key = settings.apiKey
-            if (key.isBlank()) {
-                emitToolResult(reqId, false, "ERROR: 未配置 API Key，无法调用转写服务")
-                return@execute
-            }
-            val url = (settings.transcribeBaseUrl.ifBlank { settings.baseUrl }).trimEnd('/') + "/audio/transcriptions"
-            val sttModel = settings.transcribeModel.ifBlank { "whisper-1" }
-            val body = okhttp3.MultipartBody.Builder()
-                .setType(okhttp3.MultipartBody.FORM)
-                .addFormDataPart("file", file.name,
-                    file.asRequestBody("audio/mp4".toMediaType()))
-                .addFormDataPart("model", sttModel)
-                .addFormDataPart("language", language.ifBlank { "zh" })
-                .addFormDataPart("response_format", "json")
-                .build()
-            val request = okhttp3.Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $key")
-                .post(body)
-                .build()
-            val result = runCatching {
-                http.newCall(request).execute().use { resp ->
-                    val text = resp.body?.string().orEmpty().take(8000)
-                    if (resp.isSuccessful) {
-                        val parsed = runCatching {
-                            json.parseToJsonElement(text).jsonObject["text"]?.jsonPrimitive?.contentOrNull
-                        }.getOrNull()
-                        parsed ?: text
+        val cancelled = AtomicBoolean(false)
+        val activeCall = AtomicReference<Call?>(null)
+        val future = object : FutureTask<Unit>(Runnable {
+            var call: Call? = null
+            val result = try {
+                runCatching {
+                    if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                        return@runCatching "ERROR: 已被用户中断"
+                    }
+                    val file = java.io.File(filePath)
+                    if (!file.isFile || file.length() == 0L) {
+                        return@runCatching "ERROR: 音频文件不存在或为空: $filePath"
+                    }
+                    val key = settings.apiKey
+                    if (key.isBlank()) {
+                        return@runCatching "ERROR: 未配置 API Key，无法调用转写服务"
+                    }
+                    val base = (settings.transcribeBaseUrl.ifBlank { settings.baseUrl }).trimEnd('/')
+                    if (base.isBlank()) {
+                        return@runCatching "ERROR: 未配置转写服务地址"
+                    }
+                    val url = "$base/audio/transcriptions"
+                    val sttModel = settings.transcribeModel.ifBlank { "whisper-1" }
+                    val body = okhttp3.MultipartBody.Builder()
+                        .setType(okhttp3.MultipartBody.FORM)
+                        .addFormDataPart(
+                            "file",
+                            file.name,
+                            file.asRequestBody("audio/mp4".toMediaType()),
+                        )
+                        .addFormDataPart("model", sttModel)
+                        .addFormDataPart("language", language.ifBlank { "zh" })
+                        .addFormDataPart("response_format", "json")
+                        .build()
+                    val request = okhttp3.Request.Builder()
+                        .url(url)
+                        .header("Authorization", "Bearer $key")
+                        .post(body)
+                        .build()
+                    val created = http.newCall(request)
+                    call = created
+                    activeCall.set(created)
+                    calls[reqId] = created
+                    if (cancelled.get() || Thread.currentThread().isInterrupted) {
+                        created.cancel()
+                        return@runCatching "ERROR: 已被用户中断"
+                    }
+                    created.execute().use { resp ->
+                        val text = resp.body?.string().orEmpty().take(8000)
+                        if (resp.isSuccessful) {
+                            val parsed = runCatching {
+                                json.parseToJsonElement(text).jsonObject["text"]?.jsonPrimitive?.contentOrNull
+                            }.getOrNull()
+                            parsed ?: text
+                        } else {
+                            "ERROR: 转写失败 HTTP ${resp.code}: $text"
+                        }
+                    }
+                }.recoverCatching { e ->
+                    if (e is java.util.concurrent.CancellationException ||
+                        e is InterruptedException ||
+                        cancelled.get() ||
+                        call?.isCanceled() == true
+                    ) {
+                        "ERROR: 已被用户中断"
                     } else {
-                        "ERROR: 转写失败 HTTP ${resp.code}: $text"
+                        throw e
+                    }
+                }.getOrElse {
+                    "ERROR: 转写请求异常（${it.message ?: it.javaClass.simpleName}）"
+                }
+            } finally {
+                call?.let {
+                    activeCall.compareAndSet(it, null)
+                    calls.remove(reqId, it)
+                }
+            }
+            emitToolResult(reqId, !result.startsWith("ERROR:"), result)
+        }, Unit) {
+            override fun done() {
+                toolFutures.remove(reqId, this)
+                if (isCancelled) {
+                    cancelled.set(true)
+                    activeCall.getAndSet(null)?.let {
+                        calls.remove(reqId, it)
+                        it.cancel()
                     }
                 }
-            }.getOrElse { "ERROR: 转写请求异常（${it.message ?: it.javaClass.simpleName}）" }
-            emitToolResult(reqId, !result.startsWith("ERROR:"), result)
+            }
+        }
+        toolFutures[reqId] = future
+        try {
+            toolExecutor.execute(future)
+        } catch (e: RejectedExecutionException) {
+            future.cancel(false)
+            throw e
         }
     }
 
@@ -1110,6 +1170,7 @@ class AgentBridge(
     @JavascriptInterface
     fun cancelTool(reqId: String) {
         sshToolKeys.remove(reqId)?.let { SshTransferCancel.request(it) }
+        calls.remove(reqId)?.cancel()
         toolFutures.remove(reqId)?.cancel(true)
         // 无条件回一条中断结果：future 可能已经结束（cancel 返回 false）或根本
         // 不存在，静默 return 会让 JS 侧一直等这个 reqId——卡片永远「执行中」，
