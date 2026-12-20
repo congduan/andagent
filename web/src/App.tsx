@@ -1095,7 +1095,9 @@ export default function App() {
   // 「更多」顶部的 Token 明细：读原始 transcript（UI 消息的 metadata 只带 input/output）。
   const tokenBreakdown = useMemo(
     () => sumUsageBreakdown(SessionStore.load(snapshot.sessionId)),
-    [snapshot.sessionId, snapshot.messages],
+    // The session index is refreshed on persistence; streaming drafts only
+    // change messages and must not re-read/parse the stored transcript.
+    [snapshot.sessionId, snapshot.sessions],
   );
   const tokenInfo = useMemo(() => {
     const num = (value: number) => value.toLocaleString();
