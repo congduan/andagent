@@ -956,6 +956,14 @@ function cleanupLlm(id: string, entry: LlmPending | undefined): void {
   if (p.onAbort && p.signal) p.signal.removeEventListener("abort", p.onAbort);
 }
 
+function cancelNativeLlm(id: string): void {
+  try {
+    bridge()?.llmCancel(id);
+  } catch {
+    // A detached/older bridge must not prevent local stream cleanup.
+  }
+}
+
 /**
  * Replace globalThis.fetch once. Only requests to the configured LLM base URL
  * are proxied; everything else (assets, dev HMR) keeps the native fetch.
@@ -1014,8 +1022,9 @@ async function bridgeFetch(input: RequestInfo, init?: RequestInit): Promise<Resp
       controllerRef = controller;
     },
     cancel() {
-      bridge()?.llmCancel(id);
+      entry.finished = true;
       cleanupLlm(id, entry);
+      cancelNativeLlm(id);
     },
   });
 
@@ -1034,7 +1043,6 @@ async function bridgeFetch(input: RequestInfo, init?: RequestInit): Promise<Resp
     entry.onAbort = () => {
       if (entry.finished) return;
       entry.finished = true;
-      bridge()?.llmCancel(id);
       try {
         entry.controller?.error(new DOMException("Aborted", "AbortError"));
       } catch {
@@ -1042,6 +1050,7 @@ async function bridgeFetch(input: RequestInfo, init?: RequestInit): Promise<Resp
       }
       if (!entry.settled) reject(new DOMException("Aborted", "AbortError"));
       cleanupLlm(id, entry);
+      cancelNativeLlm(id);
     };
     signal?.addEventListener("abort", entry.onAbort);
     llmPending.set(id, entry);
@@ -1128,19 +1137,23 @@ function handleEvent(payload: string): void {
       entry.settled = true;
       const status = Number(event.status ?? 200);
       const safeStatus = status >= 200 && status <= 599 ? status : 200;
-      const headers = new Headers(
-        (event.headers as Record<string, string> | undefined) ?? {},
-      );
       try {
+        const headers = new Headers(
+          (event.headers as Record<string, string> | undefined) ?? {},
+        );
         entry.resolve(
-          new Response(entry.stream, {
+          new Response([204, 205, 304].includes(safeStatus) ? null : entry.stream, {
             status: safeStatus,
             statusText: String(event.statusText ?? ""),
             headers,
           }),
         );
       } catch (e) {
+        entry.finished = true;
+        entry.controller?.close();
+        cleanupLlm(id, entry);
         entry.reject(e);
+        cancelNativeLlm(id);
       }
       return;
     }
