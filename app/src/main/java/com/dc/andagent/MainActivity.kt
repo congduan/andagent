@@ -265,6 +265,9 @@ import com.dc.andagent.tools.GlyphixLaunchTool
 import com.dc.andagent.tools.GlyphixUninstallTool
 import com.dc.andagent.tools.GlyphixListTool
 import com.dc.andagent.tools.GlyphixLogTool
+import com.dc.andagent.tools.WatchFaceInspectTool
+import com.dc.andagent.tools.WatchFaceBuildTool
+import com.dc.andagent.tools.WatchFacePushTool
 import com.dc.andagent.ui.SettingsStore
 import java.io.File
 import kotlinx.serialization.json.buildJsonObject
@@ -623,6 +626,10 @@ class MainActivity : ComponentActivity() {
             "glyphix_uninstall" to GlyphixUninstallTool(glyphixClient),
             "glyphix_list" to GlyphixListTool(glyphixClient),
             "glyphix_log" to GlyphixLogTool(glyphixClient),
+            // OPPO Watch S 表盘（enginewf .bin）：检查 / 生成 / 推送（Accessory Framework 通道）
+            "watchface_inspect" to WatchFaceInspectTool(appContext),
+            "watchface_build" to WatchFaceBuildTool(appContext),
+            "watchface_push" to WatchFacePushTool(appContext),
             "otg_file_ops" to OtgTool(appContext, "otg_file_ops").withBroker(permissionBroker),
             "otg_transfer" to OtgTool(appContext, "otg_transfer").withBroker(permissionBroker),
             "phone_call" to PhoneCallTool(appContext, permissionBroker),

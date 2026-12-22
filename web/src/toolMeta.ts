@@ -306,6 +306,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
   glyphix_uninstall: { label: "卸载手表应用", labelEn: "Uninstall watch app", icon: "trash", destructive: true },
   glyphix_list: { label: "已装手表应用", labelEn: "Installed watch apps", icon: "puzzle" },
   glyphix_log: { label: "手表运行日志", labelEn: "Watch RPC log", icon: "file-text" },
+  watchface_inspect: { label: "检查手表表盘", labelEn: "Inspect watch face", icon: "search" },
+  watchface_build: { label: "生成手表表盘", labelEn: "Build watch face", icon: "image" },
+  watchface_push: { label: "推送表盘到手表", labelEn: "Push watch face", icon: "package", destructive: true },
 };
 
 export const TOOL_DESTRUCTIVE = new Set(

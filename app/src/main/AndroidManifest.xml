@@ -109,6 +109,10 @@
     <!-- R144b：app_install 工具（StoreTools）触发系统安装器需要 Android 8+ 的
          未知来源安装授权（设置页每 app 开关，非运行时权限弹窗）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 表盘推送到 OPPO Watch S：走 OPPO Accessory Framework。WRITE_SECURE_SETTINGS 用于临时
+         打开/恢复 authentication_state（通常需一次性 adb shell pm grant 授予，未授予时自动跳过）。 -->
+    <uses-permission android:name="com.heytap.accessory.permission.ACCESSORY_FRAMEWORK" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- R122: Wi-Fi 三件套的可选硬件声明（required=false，能力在运行时探测降级）。
          权限复用已有 ACCESS_WIFI_STATE / CHANGE_WIFI_STATE / ACCESS_FINE_LOCATION。 -->
@@ -119,6 +123,8 @@
         <package android:name="com.termux" />
         <!-- OPPO Watch S（Glyphix OS）侧载：绑定 OPPO 健康 的 Glyphix MAS 服务 -->
         <package android:name="com.heytap.health" />
+        <!-- 表盘推送：加载 Accessory Framework 的类并绑定其 FileService / FrameworkService -->
+        <package android:name="com.heytap.accessory" />
         <!-- Health Connect provider app on Android 13 and below -->
         <package android:name="com.google.android.apps.healthdata" />
         <intent>
@@ -137,6 +143,16 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:allowAudioPlaybackCapture="true">
+
+        <!-- 表盘推送：把自己声明为手表 launcher ft / svc 通道的 consumer（Accessory Framework 读取）。 -->
+        <meta-data android:name="AccessoryServicesLocation" android:value="/res/xml/accessoryservices.xml" />
+        <meta-data android:name="ConfigUseSystemOAF" android:value="true" />
+        <meta-data android:name="com.oplus.ocs.oaf.AUTH_CODE" android:value="ATBGAiEAvSc4PXcdjCRLP2quTWTJqJJqSEKu9voclgkudqyoBv4CIQC/oRfGoV43M9qQeQo2ogKa11oPL5cQ46mXtnjTujo8VnNzI1j4AAAA;ATBEAiBZ41JWSIGJVqlLZpfw1J5Re/6KUrdI7PHohsqiJVmJgQIgDvGGCmzyrxIUJaeu3ZzzpG35giFClxWv9B5iLv6NADtzbhAH+AAAAA==" />
+        <provider
+            android:name="com.dc.andagent.watchface.WatchFaceProvider"
+            android:authorities="com.dc.andagent.watchface"
+            android:exported="true"
+            android:grantUriPermissions="true" />
 
         <activity
             android:name=".tools.AdbQrPairActivity"

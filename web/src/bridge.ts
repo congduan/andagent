@@ -19,6 +19,7 @@ const LONG_TASK_TOOLS = new Set(["ssh_download", "ssh_upload", "ssh_exec", "sign
 LONG_TASK_TOOLS.add("glyphix_toolchain");
 LONG_TASK_TOOLS.add("glyphix_build");
 LONG_TASK_TOOLS.add("glyphix_install");
+LONG_TASK_TOOLS.add("watchface_push");
 LONG_TASK_TOOLS.add("llama_model_download");
 LONG_TASK_TOOLS.add("llama_load");
 LONG_TASK_TOOLS.add("llama_generate");

@@ -1151,6 +1151,7 @@ const GLYPHIX_GUIDE = [
   "4) .ux 文件是 <template>/<style>/<script> 三段：template 支持 {{expr}} 绑定、:prop 动态属性、on:click 等事件、for=\"{{(idx,item) in items}}\"、if=\"{{cond}}\"；组件有 div/p/span/stack/scroll/button/image/canvas/qrcode/progress/input/slider/list 等；页面根显式 width:466px;height:466px；script 用 export default { data:{}, onShow(){}, ... }，逻辑写成方法；可用 import './xxx.js' 拆数据模块；系统模块 import pkg from '@system.package'（pkg.list('app')/getInfo/install/remove）、import launch from '@system.launch'（launch(pkg)/exit()）、@system.file、@system.router。",
   "5) 安装判据是安装/启动返回码（「检查安装」接口语义不可靠）；运行后在 glyphix_log 看 app.life onInit/onReady。侧载应用桌面入口默认是占位图标（桌面菜单硬编码，属已知边界），启动用 glyphix_launch。",
   "6) 如实汇报：通道未就绪/超时/表端拒绝（如 5005 invalid package）原样告知并给排查步骤（唤醒手表、确认 OPPO 健康已连手表、重试），不虚构成功。",
+  "7) 手表表盘（与侧载应用是两条通道）：watchface_build(name, accent?, bg?, out?) 在手机本机生成 enginewf 表盘 .bin（深色圆盘：时间+日期+步数+电量+息屏层）；watchface_inspect(path) 校验并导出预览图；watchface_push(path, confirm=true) 经 OPPO Accessory Framework 蓝牙通道写入系统表盘列表（装好后在手表长按表盘切换）。表盘不是应用：不能 glyphix_launch，也不出现在应用列表。推送需 OPPO 健康、手表在线亮屏；失败如实汇报并提示保持亮屏靠近手机重试。",
 ].join("\n");
 const GLYPHIX_GUIDE_EN = [
   "OPPO Watch S (Glyphix OS, 466x466 round screen) app development and sideloading:",
@@ -1160,6 +1161,7 @@ const GLYPHIX_GUIDE_EN = [
   "4) A .ux file has <template>/<style>/<script>. Template supports {{expr}}, :prop, on:click, for=\"{{(idx,item) in items}}\", if=\"{{cond}}\"; components include div/p/span/stack/scroll/button/image/canvas/qrcode/progress/input/slider/list; set root width:466px;height:466px; script exports default { data:{}, onShow(){}, ... } with methods; split data via import './x.js'; system modules: '@system.package' (list/getInfo/install/remove), '@system.launch' (launch/exit), '@system.file', '@system.router'.",
   "5) Success is the install/launch return code (the 'check installed' API is unreliable); confirm runs via glyphix_log (app.life onInit/onReady). Sideloaded apps show a placeholder icon on the stock launcher (hard-coded menu); start them with glyphix_launch.",
   "6) Report honestly: channel-not-ready/timeout/device rejections (e.g. 5005 invalid package) must be surfaced with troubleshooting steps; never invent success.",
+  "7) Watch faces (a separate channel from sideloaded apps): watchface_build(name, accent?, bg?, out?) procedurally builds an enginewf .bin face on the phone (dark round face: time + date + steps + battery + always-on layer); watchface_inspect(path) validates and exports a preview; watchface_push(path, confirm=true) pushes it over the OPPO Accessory Framework Bluetooth channel into the system watch-face list (switch via long-press on the watch). A face is not an app: it cannot be launched with glyphix_launch and does not appear in the app list. Push needs OPPO Health and the watch online/awake; report failures honestly and ask to keep the watch awake near the phone.",
 ].join("\n");
 
 /**

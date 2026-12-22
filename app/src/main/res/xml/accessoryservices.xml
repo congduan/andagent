@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<profiles>
+    <consumer
+        awakenable="enable"
+        connectionType="BT|BLE"
+        impl="com.dc.andagent.watchface.FtAgent"
+        limit="ANY"
+        name="launcherft"
+        timeout="10"
+        urn="wear:launcher.ft:1.0">
+        <channel
+            id="1"
+            priority="low"
+            reliability="disable"/>
+    </consumer>
+    <consumer
+        awakenable="enable"
+        connectionType="BT|BLE"
+        impl="com.dc.andagent.watchface.SvcAgent"
+        limit="ANY"
+        name="launchersvc"
+        timeout="10"
+        urn="wear:launcher:1.0">
+        <channel
+            id="1"
+            priority="low"
+            reliability="disable"/>
+    </consumer>
+</profiles>
