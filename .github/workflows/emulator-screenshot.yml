@@ -1,0 +1,119 @@
+name: Emulator Screenshot
+
+# 免费云模拟器：GitHub 托管 runner 有 /dev/kvm，可启动真 AVD。
+# 用途：手动触发 → 构建 debug APK（x86_64，供模拟器安装）→ 启动模拟器 →
+# 安装并启动 MainActivity → 截图 + UI 树 + logcat → 上传 artifacts。
+on:
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: "Emulator API level"
+        default: "34"
+        type: string
+      abi:
+        description: "Emulator ABI (x86_64)"
+        default: "x86_64"
+        type: string
+      boot_timeout:
+        description: "Emulator boot timeout (seconds)"
+        default: "600"
+        type: string
+      extra_wait:
+        description: "Seconds to wait after launching the app before screenshot"
+        default: "25"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-screenshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshot:
+    name: Emulator screenshot (API ${{ inputs.api_level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build web bundles
+        working-directory: web
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Assemble debug APK (emulator ABI)
+        run: ./gradlew :app:assembleDebug -PandagentAbiFilter=${{ inputs.abi }} --no-daemon --stacktrace
+
+      - name: Run emulator, install APK, capture screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: ${{ inputs.abi }}
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: ${{ inputs.boot_timeout }}
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            set -e
+            adb wait-for-device
+            mkdir -p artifacts/emulator
+            {
+              echo "ro.build.version.release=$(adb shell getprop ro.build.version.release | tr -d '\r')"
+              echo "ro.build.version.sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+              echo "ro.product.cpu.abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
+              adb shell wm size | tr -d '\r'
+              adb shell wm density | tr -d '\r'
+            } > artifacts/emulator/device-info.txt 2>&1 || true
+
+            APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)
+            echo "Installing $APK"
+            adb install -r -t "$APK"
+
+            adb logcat -c
+            adb shell am start -W -n com.dc.andagent/.MainActivity | tee artifacts/emulator/am-start.txt
+            sleep ${{ inputs.extra_wait }}
+
+            adb exec-out screencap -p > artifacts/emulator/01-home.png
+            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml artifacts/emulator/ui.xml || true
+            adb shell dumpsys window windows | tr -d '\r' > artifacts/emulator/windows.txt 2>&1 || true
+            adb logcat -d > artifacts/emulator/logcat.txt || true
+
+            # 若前台不是 andagent（崩溃/被系统对话框挡住），补一张以作证据
+            adb shell dumpsys activity activities | grep -m1 "ResumedActivity" | tr -d '\r' > artifacts/emulator/resumed-activity.txt 2>&1 || true
+
+      - name: Upload screenshots & logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-screenshots
+          path: artifacts/emulator
+          retention-days: 7

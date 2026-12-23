@@ -77,7 +77,9 @@ android {
         versionName = "0.38.0"
         // R101b: ABI 过滤——真机 99% 是 arm64；x86/x86_64 仅模拟器、armeabi-v7a
         // 是 32 位老设备（Termux bootstrap 本身也只内置 aarch64）。省 ~3.8MB。
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // CI 模拟器截图可在命令行用 -PandagentAbiFilter=x86_64 覆盖（默认仍 arm64-v8a）。
+        val abiFilter = (project.findProperty("andagentAbiFilter") as String?)?.takeIf { it.isNotBlank() }
+        ndk { abiFilters += (abiFilter ?: "arm64-v8a").split(",").map { it.trim() } }
     }
 
     /**
