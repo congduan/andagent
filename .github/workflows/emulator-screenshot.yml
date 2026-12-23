@@ -83,32 +83,24 @@ jobs:
           emulator-boot-timeout: ${{ inputs.boot_timeout }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
-            set -e
             adb wait-for-device
             mkdir -p artifacts/emulator
-            {
-              echo "ro.build.version.release=$(adb shell getprop ro.build.version.release | tr -d '\r')"
-              echo "ro.build.version.sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-              echo "ro.product.cpu.abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
-              adb shell wm size | tr -d '\r'
-              adb shell wm density | tr -d '\r'
-            } > artifacts/emulator/device-info.txt 2>&1 || true
-
-            APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -1)
+            echo "release=$(adb shell getprop ro.build.version.release | tr -d '\r')" > artifacts/emulator/device-info.txt
+            echo "sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')" >> artifacts/emulator/device-info.txt
+            echo "abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" >> artifacts/emulator/device-info.txt
+            adb shell wm size | tr -d '\r' >> artifacts/emulator/device-info.txt
+            adb shell wm density | tr -d '\r' >> artifacts/emulator/device-info.txt
+            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
             echo "Installing $APK"
             adb install -r -t "$APK"
-
             adb logcat -c
-            adb shell am start -W -n com.dc.andagent/.MainActivity | tee artifacts/emulator/am-start.txt
+            adb shell am start -W -n com.dc.andagent/.MainActivity > artifacts/emulator/am-start.txt 2>&1 || true
             sleep ${{ inputs.extra_wait }}
-
             adb exec-out screencap -p > artifacts/emulator/01-home.png
-            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml artifacts/emulator/ui.xml || true
-            adb shell dumpsys window windows | tr -d '\r' > artifacts/emulator/windows.txt 2>&1 || true
-            adb logcat -d > artifacts/emulator/logcat.txt || true
-
-            # 若前台不是 andagent（崩溃/被系统对话框挡住），补一张以作证据
-            adb shell dumpsys activity activities | grep -m1 "ResumedActivity" | tr -d '\r' > artifacts/emulator/resumed-activity.txt 2>&1 || true
+            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+            adb pull /sdcard/ui.xml artifacts/emulator/ui.xml || true
+            adb shell dumpsys activity activities > artifacts/emulator/activities.txt 2>&1 || true
+            adb logcat -d > artifacts/emulator/logcat.txt 2>&1 || true
 
       - name: Upload screenshots & logs
         if: always()
