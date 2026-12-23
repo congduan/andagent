@@ -197,10 +197,11 @@ class KvStore internal constructor(
      * tool caller, never written back into KV, so it is not bound by the 64KB
      * per-value limit; all-namespace exports are capped by [MAX_EXPORT_BYTES].
      *
-     * R55 backup isolation: an all-namespace export NEVER contains the
-     * [SECURE_NAMESPACE], regardless of [includeSecure]. The secure namespace
-     * can only be exported when it is named explicitly AND [includeSecure] is
-     * true; otherwise a count=0 envelope with a hint is returned.
+     * R55 backup isolation + R81a 必修①: an all-namespace export NEVER contains
+     * protected namespaces ([SECURE_NAMESPACE] and [PROTECTED_NAMESPACES]),
+     * regardless of [includeSecure]. A protected namespace can only be exported
+     * when it is named explicitly AND [includeSecure] is true; otherwise a
+     * count=0 envelope with a hint is returned.
      */
     @Synchronized
     fun export(
@@ -212,13 +213,17 @@ class KvStore internal constructor(
         val all = namespace.isNullOrBlank() || namespace == "all"
         val ns = namespaceOrDefault(namespace)
         if (!all) requireValidName(ns, "namespace")
-        if (!all && ns == SECURE_NAMESPACE && !includeSecure) return secureExportHint(now)
+        // 建议项：transfer_trust 含互传配对凭据，底层绝对禁止导出（即使 includeSecure=true），
+        // 不再依赖上层 KvTools 门禁单点；secure 命名空间仍仅在 includeSecure=true 时显式导出。
+        if (!all && (ns in PROTECTED_NAMESPACES || (isProtectedNamespace(ns) && !includeSecure))) {
+            return secureExportHint(now, ns)
+        }
         val records = mutableListOf<BackupRecord>()
         for ((stored, raw) in prefs.all) {
             val decoded = decode(stored) ?: continue
             if (!all && decoded.first != ns) continue
-            // Hard rule: the secure namespace never rides along in an "all" backup.
-            if (all && decoded.first == SECURE_NAMESPACE) continue
+            // Hard rule: protected namespaces never ride along in an "all" backup.
+            if (all && isProtectedNamespace(decoded.first)) continue
             val rawText = raw as? String ?: continue
             val envelope = decodeEnvelope(decoded.first, stored, rawText) ?: continue
             val expiresAt = expiryOf(envelope)
@@ -362,11 +367,15 @@ class KvStore internal constructor(
         const val IMPORT_MODE_REPLACE = "replace"
         /** R55: the only encrypted namespace (exact match, no prefix rules). */
         const val SECURE_NAMESPACE = "secure"
+        /** R81a 必修①: namespaces holding pairing credentials, isolated from generic KV tools/backups. */
+        val PROTECTED_NAMESPACES = setOf("transfer_trust")
         /** R55: storage prefix so a future key rotation can introduce `enc2:`. */
         const val SECURE_PREFIX = "enc1:"
         const val SECURE_EXPORT_HINT = "敏感命名空间默认不导出，传 include_secure=true"
 
         private val NAME = Regex("[a-zA-Z0-9_.-]{1,64}")
+
+        fun isProtectedNamespace(ns: String): Boolean = ns == SECURE_NAMESPACE || ns in PROTECTED_NAMESPACES
 
         fun isValidName(value: String?): Boolean = value != null && NAME.matches(value)
 
@@ -471,12 +480,13 @@ class KvStore internal constructor(
         }
 
         /**
-         * R55: count=0 backup returned for an explicit secure export that did
-         * not opt in via include_secure=true. Never silently returns data.
+         * R55 + R81a 必修①: count=0 backup returned for an explicit protected
+         * namespace export that did not opt in via include_secure=true.
+         * Never silently returns data.
          */
-        fun secureExportHint(exportedAt: Long): String = buildJsonObject {
+        fun secureExportHint(exportedAt: Long, namespace: String = SECURE_NAMESPACE): String = buildJsonObject {
             put("ok", true)
-            put("scope", SECURE_NAMESPACE)
+            put("scope", namespace)
             put("count", 0)
             put("exportedAt", exportedAt)
             put("namespaces", buildJsonArray {})
@@ -488,8 +498,9 @@ class KvStore internal constructor(
          * name, malformed envelope or oversized value throws, so callers can
          * guarantee "validate everything, then write".
          *
-         * R55: a payload that contains the secure namespace is rejected
-         * outright — backups must never overwrite encrypted sensitive keys.
+         * R55 + R81a 必修①: a payload that contains a protected namespace is
+         * rejected outright — backups must never overwrite encrypted sensitive
+         * keys or pairing credentials.
          */
         fun parseBackup(dataJson: String): List<BackupRecord> {
             val root = runCatching { Json.parseToJsonElement(dataJson) }.getOrNull()
@@ -504,8 +515,8 @@ class KvStore internal constructor(
                     ?: throw IllegalArgumentException("namespaces[$index] 必须是对象")
                 val rawNamespace = (nsObject["namespace"] as? JsonPrimitive)?.contentOrNull
                 if (!isValidName(rawNamespace)) throw IllegalArgumentException("namespaces[$index] 的 namespace 非法")
-                if (rawNamespace == SECURE_NAMESPACE) {
-                    throw IllegalArgumentException("secure 命名空间不允许导入备份（防止覆盖加密敏感键）")
+                if (isProtectedNamespace(rawNamespace!!)) {
+                    throw IllegalArgumentException("$rawNamespace 命名空间不允许导入备份（防止覆盖敏感凭据）")
                 }
                 val items = nsObject["items"]
                     ?: throw IllegalArgumentException("namespaces[$index] 缺少 items 对象")

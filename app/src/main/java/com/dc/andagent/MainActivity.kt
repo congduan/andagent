@@ -223,6 +223,8 @@ import com.dc.andagent.tools.MiioTool
 import com.dc.andagent.tools.MIIO_TOOLS
 import com.dc.andagent.tools.DiscoveryTool
 import com.dc.andagent.tools.DISCOVERY_TOOLS
+import com.dc.andagent.tools.TRANSFER_TOOLS
+import com.dc.andagent.tools.TransferTool
 import com.dc.andagent.tools.DEVTOOLS_TOOLS
 import com.dc.andagent.tools.WifiInfoTool
 import com.dc.andagent.tools.WifiEasyConnectTool
@@ -728,6 +730,8 @@ class MainActivity : ComponentActivity() {
         tools.putAll(MIIO_TOOLS.associateWith { MiioTool(appContext, it) })
         // R121: 语义化局域网发现（SSDP/UPnP + mDNS/DNS-SD）：电视/音箱/打印机/HA 识别 + UPnP 描述文档。
         tools.putAll(DISCOVERY_TOOLS.associateWith { DiscoveryTool(it, appContext) })
+        // R81a: 双机极速互传 HTTP 核心 + 5 工具（R81b 的 discover/NFC/进度卡 UI 未上线）。
+        tools.putAll(TRANSFER_TOOLS.associateWith { TransferTool(appContext, liveKv, it) })
         // R122: Wi-Fi 三件套（DPP 免密入网 / Wi-Fi Direct 无路由器 P2P / RTT 测距）。
         tools.putAll(WIFI_EXT_TOOLS.associateWith { name ->
             when (name) {

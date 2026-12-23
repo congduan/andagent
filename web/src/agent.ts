@@ -711,7 +711,7 @@ const TOOL_DEFS = [
   { name: "kv_keys", description: "列出命名空间下的键名及剩余 TTL 秒数，可选 prefix 前缀过滤。", parameters: { type: "object", properties: { namespace: { type: "string" }, prefix: { type: "string", description: "可选：键名前缀" } }, required: [] } },
   { name: "kv_namespaces", description: "列出所有 KV 命名空间及其键数量。", parameters: { type: "object", properties: {}, required: [] } },
   { name: "kv_clear", description: "清空整个命名空间的所有键，必须 confirm=true。", parameters: { type: "object", properties: { namespace: { type: "string", description: "要清空的命名空间" }, confirm: { type: "boolean" } }, required: ["namespace"] } },
-  { name: "kv_export", description: "按命名空间导出 KV 备份 JSON（省略 namespace 或传 all 导出全部，all 永不包含 secure 敏感命名空间；全部导出上限 512KB）。只读操作。", parameters: { type: "object", properties: { namespace: { type: "string", description: "命名空间；省略或 all 导出全部（all 永不包含 secure）" }, include_expired: { type: "boolean", description: "是否包含已过期键，默认 false" }, include_secure: { type: "boolean", description: "仅当显式导出 secure 命名空间时设为 true，默认 false" } }, required: [] } },
+  { name: "kv_export", description: "按命名空间导出 KV 备份 JSON（省略 namespace 或传 all 导出全部，all 永不包含 secure 与 transfer_trust 凭据命名空间；全部导出上限 512KB）。只读操作。", parameters: { type: "object", properties: { namespace: { type: "string", description: "命名空间；省略或 all 导出全部（all 永不包含 secure 与 transfer_trust）" }, include_expired: { type: "boolean", description: "是否包含已过期键，默认 false" }, include_secure: { type: "boolean", description: "仅当显式导出 secure 命名空间时设为 true，默认 false" } }, required: [] } },
   { name: "kv_import", description: "导入 kv_export 输出的 JSON 备份。merge（默认）同名键覆盖、其余保留；replace 先清空目标命名空间，必须 confirm=true。", parameters: { type: "object", properties: { data_json: { type: "string", description: "kv_export 输出的 JSON 字符串" }, mode: { type: "string", description: "merge（默认，同名覆盖）或 replace（先清空目标命名空间）" }, confirm: { type: "boolean", description: "mode=replace 时必须为 true" } }, required: ["data_json"] } },
   { name: "memory_add", description: "保存长期用户记忆；core 是长期人格记忆，用户偏好/重要指令写这里；满了先删过期条目再写新的。instruction 默认进 core。", parameters: { type: "object", properties: { content: { type: "string" }, category: { type: "string", enum: ["preference", "fact", "instruction"] }, core: { type: "boolean" } }, required: ["content"] } },
   { name: "memory_search", description: "按关键词搜索长期记忆。", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] } },
@@ -949,6 +949,20 @@ const SSH_TRANSFER_GUIDE = [
 const SSH_TRANSFER_GUIDE_EN = [
   "SSH file transfer: for a server file, inspect the remote directory with ssh_remote_ls, then download one file with ssh_download. Pass the returned savedPath to file_read for analysis. For a directory, first create a tar archive with ssh_exec and download that file.",
   "For ssh_upload, explain the destination and overwrite risk first. Set overwrite=true and confirm=true for an existing remote file only after the user confirms; never overwrite by default. local_path must be a file under Download/AndAgentSsh or app_private (ssh_downloads); credentials and other private app files are blocked. Background SSH sessions use a foreground keep-alive service; reconnect manually after a disconnect.",
+].join("\n");
+
+const TRANSFER_GUIDE = [
+  "双机极速互传（R81a，andagent-transfer/1，默认端口 8978）：接收方先 transfer_listen(action=start) 拿到一次性 6 位配对码（形如 123 456，每次 start 重新生成、重启即失效）、tokenMasked 与 urls（当前非回环 IPv4，如 http://192.168.x.x:8978；取不到则为空数组，需手动告知对端本机 Wi-Fi IP）。发送方用 transfer_send(host, paths, code=<6 位数字>) 把本地绝对路径文件发出；host 用对端 urls 里的 ip 或 ip:port，paths 支持逗号/换行分隔、最多 20 个、串行发送，支持断点续传与 SHA-256 校验（外发文件属破坏性操作，须用户确认）。",
+  "接收确认闸：未信任的发送方且接收方 require_confirm=true（默认）时，transfer_send 会进入 pending 并等待 transfer_accept；告知接收方调用 transfer_accept(action=list) 查看 [{id,name,size,from,createdAt}]，再 transfer_accept(action=accept, id=...) 放行或 reject 拒绝。被拒后同一文件 5 分钟内再 prepare 返回 403/rejected。require_confirm=false 或发送方持长期令牌认证时免确认直接 ready。transfer_history(action=list/clear) 查最近 50 条记录（direction=send/receive），记录与日志不含配对码/令牌。",
+  "一次性配对码 vs 长期令牌：配对码仅当次监听有效；transfer_pair(action=show) 是唯一完整展示本机 self_token（64 位 hex）的地方，等同于配对凭据，请只念给可信设备、别给陌生人，它存于本机 KV transfer_trust/self_token 跨重启复用（配对凭据本身，与 API key 不同，不写日志）。在另一台设备用 transfer_pair(action=add, nickname, host, token=<对端 show 的令牌>) 登记后，以后 transfer_send(host, paths, peer=<nickname>) 免确认直传；transfer_pair(action=list) 只出 tokenMasked，remove 删除登记。",
+  "诚实边界：R81b 的 transfer_discover（mDNS 自动发现）、NFC 碰一碰配对、对话流进度卡 UI 尚未上线——不能说支持自动发现或 NFC 配对，需用户手动交换 urls/配对码或令牌；两台设备须在同一局域网且本机监听正在运行。",
+].join("\n");
+
+const TRANSFER_GUIDE_EN = [
+  "Device-to-device fast transfer (R81a, andagent-transfer/1, default port 8978): the receiver calls transfer_listen(action=start) to obtain a one-time 6-digit pairing code (shown as 123 456, regenerated on every start and invalid after restart), tokenMasked, and urls (non-loopback IPv4 such as http://192.168.x.x:8978; an empty array means no IPv4 was found — ask the user for the device's Wi-Fi IP manually). The sender calls transfer_send(host, paths, code=<6 digits>) with local absolute paths; host comes from the receiver's urls (ip or ip:port), paths accepts comma/newline-separated absolute paths (up to 20, sent serially), with resume and SHA-256 verification (sending files out is destructive and requires user confirmation).",
+  "Acceptance gate: when the sender is untrusted and the receiver has require_confirm=true (default), transfer_send enters pending and waits for transfer_accept. Tell the receiver to call transfer_accept(action=list) to see [{id,name,size,from,createdAt}] and then transfer_accept(action=accept, id=...) to allow or reject to deny. After rejection, preparing the same file returns 403/rejected for 5 minutes. require_confirm=false or long-term token auth is ready immediately without confirmation. transfer_history(action=list/clear) shows the last 50 records (direction=send/receive); neither history nor logs contain the pairing code or token.",
+  "One-time code vs long-term token: a pairing code is valid only for the current listener session; transfer_pair(action=show) is the ONLY place that displays the full self_token (64 hex chars). It is a pairing credential — read it only to a trusted device, never to strangers — stored in local KV transfer_trust/self_token across restarts (it is the pairing secret itself, unlike an API key). On the other device call transfer_pair(action=add, nickname, host, token=<peer's show token>), then transfer_send(host, paths, peer=<nickname>) uses that token and skips confirmation. transfer_pair(action=list) shows only tokenMasked; remove deletes an entry.",
+  "Honest boundaries: R81b's transfer_discover (mDNS auto-discovery), NFC tap-to-pair, and in-chat progress card UI are NOT shipped — never claim auto-discovery or NFC pairing; users must exchange urls/codes or tokens manually, with both devices on the same LAN and the receiver's listener running.",
 ].join("\n");
 
 const HARDWARE_GUIDE = [
@@ -1499,6 +1513,7 @@ function buildSystemPrompt(settings: Settings, content: string): string {
     currentLanguage() === "en" ? WIFI_GUIDE_EN : WIFI_GUIDE,
     currentLanguage() === "en" ? A11Y_GUIDE_EN : A11Y_GUIDE,
     currentLanguage() === "en" ? SSH_TRANSFER_GUIDE_EN : SSH_TRANSFER_GUIDE,
+    currentLanguage() === "en" ? TRANSFER_GUIDE_EN : TRANSFER_GUIDE,
     currentLanguage() === "en" ? SHORTCUT_GUIDE_EN : SHORTCUT_GUIDE,
     currentLanguage() === "en" ? STORAGE_MEDIA_GUIDE_EN : STORAGE_MEDIA_GUIDE,
     currentLanguage() === "en" ? ARCHIVE_GUIDE_EN : ARCHIVE_GUIDE,

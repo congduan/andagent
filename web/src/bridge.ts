@@ -20,6 +20,8 @@ LONG_TASK_TOOLS.add("glyphix_toolchain");
 LONG_TASK_TOOLS.add("glyphix_build");
 LONG_TASK_TOOLS.add("glyphix_install");
 LONG_TASK_TOOLS.add("watchface_push");
+// R81a: 大文件互传默认 65s 超时不足（等待确认 + 流式上传最长 600s）。
+LONG_TASK_TOOLS.add("transfer_send");
 LONG_TASK_TOOLS.add("llama_model_download");
 LONG_TASK_TOOLS.add("llama_load");
 LONG_TASK_TOOLS.add("llama_generate");

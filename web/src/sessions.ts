@@ -452,42 +452,424 @@ const SECRET_PATTERNS: ScrubRule[] = [
     re: /(\b\w+:\/\/)(?!<masked>@)[^\s"'@/?#]+(?::[^\s"'@/?#]*)?(?:@[^\s"'@/?#]*)*@/g,
     build: (prefix) => `${prefix}<masked>@`,
   },
+  {
+    // R81a 必修①: 文本/JSON 字符串里的互传 64 位 hex 令牌（self_token / peer token）。
+    // 允许键名两侧出现 JSON 转义引号（如 \"self_token\":\"<hex>\"）并兼容 \u00XX。
+    re: /(\b(?:\\?["']?(?:self_token|token)\b\\?["']?)\s*[:=]\s*)(?:\\?(["'])(?!\[REDACTED\])[0-9a-fA-F]{64}\\?\2|(?!\[REDACTED\])[0-9a-fA-F]{64}\b)/gi,
+    build: (prefix) => `${prefix}[REDACTED]`,
+  },
 ];
 
-/** 结构化键名（工具参数对象）：命中即整值替换，不解析值内容。R144 六轮必修项①：username 与 password 是成对凭据，值一并替换。 */
-const SECRET_KEYS = /^(?:password|passwd|pwd|passphrase|key_passphrase|secret|username)$/i;
+/**
+ * 结构化键名（工具参数对象）：命中即整值替换，不解析值内容。
+ * R144 六轮必修项①：username 与 password 是成对凭据，值一并替换。
+ * R81a 必修①：互传 self_token / peer token 归入同一脱敏链，不随会话落盘。
+ */
+const SECRET_KEYS = /^(?:password|passwd|pwd|passphrase|key_passphrase|secret|username|token|self_token)$/i;
 
-/** 纯函数：返回脱敏后的文本与替换处数。 */
-export function scrubSecretsInText(input: string): { text: string; replaced: number } {
+interface ScrubCounter { replaced: number }
+interface ScrubBudget { attempts: number }
+
+/** R81a 收口轮必修③: 有界嵌入 JSON 解析与配对码手动扫描的常量上限。 */
+const MAX_EMBEDDED_JSON_CHARS = 4096;
+const MAX_EMBEDDED_JSON_ATTEMPTS = 32;
+const MAX_SCRUB_DEPTH = 32;
+
+function isAsciiWordChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  return (
+    (ch >= "0" && ch <= "9") ||
+    (ch >= "a" && ch <= "z") ||
+    (ch >= "A" && ch <= "Z") ||
+    ch === "_"
+  );
+}
+
+function startsWithIgnoreCase(text: string, index: number, word: string): boolean {
+  if (index + word.length > text.length) return false;
+  for (let k = 0; k < word.length; k++) {
+    const a = text.charCodeAt(index + k);
+    const b = word.charCodeAt(k);
+    const al = a >= 65 && a <= 90 ? a + 32 : a;
+    const bl = b >= 65 && b <= 90 ? b + 32 : b;
+    if (al !== bl) return false;
+  }
+  return true;
+}
+
+function hasWordBoundaryBefore(text: string, index: number): boolean {
+  return index <= 0 || !isAsciiWordChar(text[index - 1]);
+}
+
+function hasWordBoundaryAfter(text: string, index: number): boolean {
+  return index >= text.length || !isAsciiWordChar(text[index]);
+}
+
+function skipPlainWhitespace(text: string, start: number, limit: number): number {
+  let i = start;
+  while (i < limit && /\s/.test(text[i])) i++;
+  return i;
+}
+
+/** 线性跳过实际空白与 JSON 转义空白（\n / \t / \r / \u0009 等）。 */
+function skipSpacesAndJsonEscapes(text: string, start: number, limit: number): number {
+  let i = start;
+  while (i < limit) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "\\") {
+      let j = i;
+      while (j < limit && text[j] === "\\") j++;
+      if (j < limit) {
+        const e = text[j];
+        if (e === "n" || e === "r" || e === "t") {
+          i = j + 1;
+          continue;
+        }
+        if (j + 4 < limit && text.startsWith("u00", j)) {
+          const hex = text.slice(j + 3, j + 5).toLowerCase();
+          if (hex === "09" || hex === "0a" || hex === "0d" || hex === "20") {
+            i = j + 5;
+            continue;
+          }
+        }
+      }
+      break;
+    }
+    break;
+  }
+  return i;
+}
+
+function consumeQuoteToken(
+  text: string,
+  start: number,
+  limit: number,
+): { end: number; quote: string | null } {
+  let j = start;
+  while (j < limit && text[j] === "\\") j++;
+  if (j < limit && (text[j] === '"' || text[j] === "'")) {
+    return { end: j + 1, quote: text[j] };
+  }
+  return { end: start, quote: null };
+}
+
+function readPairingDigitToken(text: string, index: number, limit: number): number | null {
+  if (index >= limit) return null;
+  const ch = text[index];
+  if (ch >= "0" && ch <= "9") return index + 1;
+  if (ch === "\\") {
+    let j = index;
+    while (j < limit && text[j] === "\\") j++;
+    if (j + 4 < limit && text.startsWith("u003", j)) {
+      const d = text[j + 4];
+      if (d >= "0" && d <= "9") return j + 5;
+    }
+  }
+  return null;
+}
+
+function parsePairingCodeValue(text: string, start: number, limit: number): number | null {
+  if (text.startsWith("[REDACTED]", start)) return null;
+  const quoteInfo = consumeQuoteToken(text, start, limit);
+  const quote = quoteInfo.quote;
+  let p = skipSpacesAndJsonEscapes(text, quoteInfo.end, limit);
+  let count = 0;
+  while (count < 6) {
+    if (count > 0) {
+      p = skipSpacesAndJsonEscapes(text, p, limit);
+    }
+    const next = readPairingDigitToken(text, p, limit);
+    if (next === null) return null;
+    p = next;
+    count++;
+  }
+  if (quote) {
+    const tail = skipSpacesAndJsonEscapes(text, p, limit);
+    const close = consumeQuoteToken(text, tail, limit);
+    return close.quote === quote ? close.end : null;
+  }
+  if (readPairingDigitToken(text, p, limit) !== null) return null;
+  return p;
+}
+
+function parseHexTokenValue(text: string, start: number, limit: number): number | null {
+  if (text.startsWith("[REDACTED]", start)) return null;
+  const quoteInfo = consumeQuoteToken(text, start, limit);
+  const quote = quoteInfo.quote;
+  let p = skipSpacesAndJsonEscapes(text, quoteInfo.end, limit);
+  let count = 0;
+  while (count < 64 && p < limit && /[0-9a-fA-F]/.test(text[p])) {
+    p++;
+    count++;
+  }
+  if (count !== 64) return null;
+  if (p < limit && isAsciiWordChar(text[p])) return null;
+  if (quote) {
+    const tail = skipSpacesAndJsonEscapes(text, p, limit);
+    const close = consumeQuoteToken(text, tail, limit);
+    return close.quote === quote ? close.end : null;
+  }
+  return p;
+}
+
+function matchKeyKeywordAt(text: string, index: number): number | null {
+  if (!hasWordBoundaryBefore(text, index)) return null;
+  if (startsWithIgnoreCase(text, index, "codemasked")) {
+    const end = index + 10;
+    if (hasWordBoundaryAfter(text, end)) return end;
+  }
+  if (startsWithIgnoreCase(text, index, "code")) {
+    const end = index + 4;
+    if (hasWordBoundaryAfter(text, end)) return end;
+  }
+  return null;
+}
+
+function matchNaturalKeywordAt(text: string, index: number): number | null {
+  if (!hasWordBoundaryBefore(text, index)) return null;
+  for (const word of ["self_token", "token"]) {
+    if (startsWithIgnoreCase(text, index, word)) {
+      const end = index + word.length;
+      if (hasWordBoundaryAfter(text, end)) return end;
+    }
+  }
+  if (startsWithIgnoreCase(text, index, "pairing")) {
+    let j = index + 7;
+    while (j < text.length && (text[j] === " " || text[j] === "\t")) j++;
+    if (j > index + 7 && startsWithIgnoreCase(text, j, "code")) {
+      const end = j + 4;
+      if (hasWordBoundaryAfter(text, end)) return end;
+    }
+  }
+  for (const word of ["配对码", "验证码", "令牌"]) {
+    if (text.startsWith(word, index)) return index + word.length;
+  }
+  return null;
+}
+
+function parseKeyValueAt(
+  text: string,
+  afterKeyword: number,
+): { valueStart: number; valueEnd: number } | null {
+  const limit = text.length;
+  let i = consumeQuoteToken(text, afterKeyword, limit).end;
+  i = skipPlainWhitespace(text, i, limit);
+  if (i >= limit || (text[i] !== ":" && text[i] !== "=")) return null;
+  i++;
+  i = skipPlainWhitespace(text, i, limit);
+  const valueStart = i;
+  const valueEnd = parsePairingCodeValue(text, valueStart, limit);
+  return valueEnd === null ? null : { valueStart, valueEnd };
+}
+
+function parseNaturalValueAt(
+  text: string,
+  afterKeyword: number,
+): { valueStart: number; valueEnd: number } | null {
+  const limit = text.length;
+  let i = consumeQuoteToken(text, afterKeyword, limit).end;
+  i = skipPlainWhitespace(text, i, limit);
+  if (i < limit) {
+    const ch = text[i];
+    if (ch === ":" || ch === "：" || ch === "=" || ch === "是" || ch === "为") {
+      i++;
+      i = skipPlainWhitespace(text, i, limit);
+    }
+  }
+  const valueStart = i;
+  const tokenEnd = parseHexTokenValue(text, valueStart, limit);
+  if (tokenEnd !== null) return { valueStart, valueEnd: tokenEnd };
+  const codeEnd = parsePairingCodeValue(text, valueStart, limit);
+  return codeEnd === null ? null : { valueStart, valueEnd: codeEnd };
+}
+
+/** 有界手动扫描配对码/令牌文本，替代易回溯的正则，避免 ReDoS。 */
+function scrubPairingCredentialsText(input: string): { text: string; replaced: number } {
+  let out = "";
+  let lastCopied = 0;
   let replaced = 0;
+  let i = 0;
+  while (i < input.length) {
+    let value: { valueStart: number; valueEnd: number } | null = null;
+    const keyEnd = matchKeyKeywordAt(input, i);
+    if (keyEnd !== null) value = parseKeyValueAt(input, keyEnd);
+    if (value === null) {
+      const naturalEnd = matchNaturalKeywordAt(input, i);
+      if (naturalEnd !== null) value = parseNaturalValueAt(input, naturalEnd);
+    }
+    if (value !== null) {
+      out += input.slice(lastCopied, value.valueStart) + "[REDACTED]";
+      lastCopied = value.valueEnd;
+      replaced += 1;
+      i = value.valueEnd;
+      continue;
+    }
+    i++;
+  }
+  if (replaced === 0) return { text: input, replaced: 0 };
+  out += input.slice(lastCopied);
+  return { text: out, replaced };
+}
+
+function findJsonFragmentEnd(text: string, start: number, maxLen: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  const limit = Math.min(text.length, start + maxLen);
+  for (let i = start; i < limit; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") {
+      depth--;
+      if (depth === 0) return i + 1;
+      if (depth < 0) return -1;
+    }
+  }
+  return -1;
+}
+
+/** 对嵌入文本的 {...} / [...] 片段做有界 JSON 解析 → scrubValue → JSON.stringify。 */
+function scrubEmbeddedJsonFragments(
+  input: string,
+  counter: ScrubCounter,
+  budget: ScrubBudget,
+  depth: number,
+): string {
+  let out = "";
+  let lastCopied = 0;
+  let changed = false;
+  let i = 0;
+  while (i < input.length && budget.attempts > 0) {
+    const ch = input[i];
+    if (ch !== "{" && ch !== "[") {
+      i++;
+      continue;
+    }
+    budget.attempts -= 1;
+    const end = findJsonFragmentEnd(input, i, MAX_EMBEDDED_JSON_CHARS);
+    if (end < 0) {
+      i++;
+      continue;
+    }
+    const fragment = input.slice(i, end);
+    const before = counter.replaced;
+    let replacement: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(fragment);
+      const cleaned = scrubValue(parsed, counter, budget, depth + 1);
+      if (counter.replaced > before) replacement = JSON.stringify(cleaned);
+    } catch {
+      replacement = null;
+    }
+    if (replacement !== null) {
+      out += input.slice(lastCopied, i) + replacement;
+      lastCopied = end;
+      changed = true;
+      i = end;
+    } else {
+      i++;
+    }
+  }
+  if (!changed) return input;
+  out += input.slice(lastCopied);
+  return out;
+}
+
+function scrubText(input: string, counter: ScrubCounter, budget: ScrubBudget, depth: number): string {
   let text = input;
+  if (depth < MAX_SCRUB_DEPTH && budget.attempts > 0) {
+    text = scrubEmbeddedJsonFragments(text, counter, budget, depth);
+  }
   for (const { re, build } of SECRET_PATTERNS) {
     text = text.replace(re, (_match: string, prefix: string) => {
-      replaced += 1;
+      counter.replaced += 1;
       return build(prefix);
     });
   }
-  return { text, replaced };
+  const pairing = scrubPairingCredentialsText(text);
+  if (pairing.replaced > 0) {
+    counter.replaced += pairing.replaced;
+    text = pairing.text;
+  }
+  return text;
 }
 
-interface ScrubCounter { replaced: number }
+/** 纯函数：返回脱敏后的文本与替换处数。 */
+export function scrubSecretsInText(input: string): { text: string; replaced: number } {
+  const counter: ScrubCounter = { replaced: 0 };
+  const budget: ScrubBudget = { attempts: MAX_EMBEDDED_JSON_ATTEMPTS };
+  const text = scrubText(input, counter, budget, 0);
+  return { text, replaced: counter.replaced };
+}
 
-/** 递归脱敏：字符串走正则，对象里 secret 键名直接整值替换。 */
-function scrubValue(value: unknown, counter: ScrubCounter): unknown {
+/** 配对码规范化口径与 Kotlin TransferCodec.normalizePairingCode 一致：去掉任意空白后 6 位数字。 */
+function normalizePairingCodeValue(raw: string): string {
+  return raw
+    .replace(/\\+u003([0-9])/gi, "$1")
+    .replace(/\\+u00(?:09|0a|0d|20)/gi, "")
+    .replace(/\\+[tnr]/gi, "")
+    .replace(/\s+/g, "");
+}
+
+/** 递归脱敏：字符串走文本规则，对象里 secret 键名直接整值替换。 */
+function scrubValue(
+  value: unknown,
+  counter: ScrubCounter,
+  budget?: ScrubBudget,
+  depth = 0,
+): unknown {
+  if (depth > MAX_SCRUB_DEPTH) return value;
   if (typeof value === "string") {
-    const scrubbed = scrubSecretsInText(value);
-    counter.replaced += scrubbed.replaced;
-    return scrubbed.text;
+    const activeBudget = budget ?? { attempts: MAX_EMBEDDED_JSON_ATTEMPTS };
+    // R81a 三轮必修项②: 字符串值本身可能是被转义/序列化的 JSON（如工具结果里
+    // 二次编码的 "{\"self_token\":\"...\"}"、\u0031 转义的配对码）。尝试解析后递归
+    // 脱敏再重新序列化；解析失败或没有替换时回落文本规则 / 保持原文不变。
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("{") || trimmed.startsWith("[")) &&
+      activeBudget.attempts > 0 &&
+      depth < MAX_SCRUB_DEPTH
+    ) {
+      activeBudget.attempts -= 1;
+      const before = counter.replaced;
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        const cleaned = scrubValue(parsed, counter, activeBudget, depth + 1);
+        if (counter.replaced > before) return JSON.stringify(cleaned);
+      } catch {
+        // 非合法 JSON：回落下面的文本规则，绝不抛异常。
+      }
+    }
+    return scrubText(value, counter, activeBudget, depth);
   }
-  if (Array.isArray(value)) return value.map((item) => scrubValue(item, counter));
+  if (Array.isArray(value)) return value.map((item) => scrubValue(item, counter, budget, depth + 1));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-      if (SECRET_KEYS.test(key) && typeof nested === "string" && nested !== "[REDACTED]") {
+      // R81a 必修① + 二轮必修④ + 收口轮必修③: 结构化互传参数里的 code/codeMasked 仅当
+      // 规范化（去实际空白与 JSON 转义空白）后恰为 6 位数字时整值替换，
+      // 不误伤其它 code 字段（如错误码、HTTP 状态码）。
+      const isPairingCodeKey = (key === "code" || key === "codeMasked") &&
+        typeof nested === "string" && /^\d{6}$/.test(normalizePairingCodeValue(nested));
+      if ((SECRET_KEYS.test(key) || isPairingCodeKey) && typeof nested === "string" && nested !== "[REDACTED]") {
         out[key] = "[REDACTED]";
         counter.replaced += 1;
       } else {
-        out[key] = scrubValue(nested, counter);
+        out[key] = scrubValue(nested, counter, budget, depth + 1);
       }
     }
     return out;

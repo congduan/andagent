@@ -399,11 +399,11 @@ class ExternalStateStore(
             entries += Entry(SETTINGS, out.length(), sha256(out))
         }
 
-        // 5) KV 命名空间（会话历史就在这里；secure 命名空间跳过）
+        // 5) KV 命名空间（会话历史就在这里；secure 与 transfer_trust 凭据命名空间跳过）
         runCatching {
             val kv = KvStore(appContext)
             for (info in kv.namespaces()) {
-                if (info.namespace == KvStore.SECURE_NAMESPACE) continue
+                if (KvStore.isProtectedNamespace(info.namespace)) continue
                 val payload = runCatching { kv.export(info.namespace) }.getOrNull() ?: continue
                 val relative = "kv/${info.namespace}.json"
                 val out = File(target, relative)

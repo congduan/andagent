@@ -184,6 +184,26 @@ class KvStoreTest {
         assertNull(runCatching { KvStore.parseBackup(explicitSecure.toString()) }.getOrNull())
     }
 
+    @Test fun transferTrustCanNeverBeExportedEvenWithIncludeSecure() {
+        val prefs = FakePrefs()
+        val store = store(prefs, FakeCipher)
+        store.set("transfer_trust", "self_token", JsonPrimitive("0123456789abcdef".repeat(4)), now = now)
+        store.set("notes", "a", JsonPrimitive(1), now = now)
+
+        for (includeSecure in listOf(false, true)) {
+            val explicit = Json.parseToJsonElement(
+                store.export("transfer_trust", includeSecure = includeSecure, now = now),
+            ) as JsonObject
+            assertEquals(0, (explicit["count"] as JsonPrimitive).content.toInt())
+            assertEquals(KvStore.SECURE_EXPORT_HINT, (explicit["message"] as JsonPrimitive).content)
+            assertFalse(explicit.toString().contains("0123456789abcdef"))
+        }
+        val all = Json.parseToJsonElement(store.export(includeSecure = true, now = now)) as JsonObject
+        assertEquals(1, (all["count"] as JsonPrimitive).content.toInt())
+        assertFalse(all.toString().contains("transfer_trust"))
+        assertFalse(all.toString().contains("0123456789abcdef"))
+    }
+
     @Test fun importRejectsSecureRecordsWithoutPollutingOtherNamespaces() {
         val prefs = FakePrefs()
         val store = store(prefs, FakeCipher)

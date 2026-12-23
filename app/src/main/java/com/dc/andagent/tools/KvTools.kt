@@ -15,16 +15,17 @@ val KV_TOOLS = listOf(
     "kv_export", "kv_import",
 )
 
-/** R96: secure 命名空间默认拒绝时的一句式错误文案。 */
+/** R96 + R81a 必修①: 受保护命名空间默认拒绝时的一句式错误文案。 */
 const val KV_SECURE_DENIED_ERROR =
-    "ERROR: secure 命名空间不开放给工具调用（敏感配置存储；读写走原生设置页）"
+    "ERROR: secure 与 transfer_trust 凭据命名空间不开放给通用 KV 工具调用（敏感配置/互传凭据存储；读写走原生设置页与互传工具）"
 
 /**
- * R96: secure 命名空间访问门禁（纯策略判定，不依赖 Context/KvStore，便于 JVM 单测）。
+ * R96 + R81a 必修①: 受保护命名空间访问门禁（纯策略判定，不依赖 Context/KvStore，便于 JVM 单测）。
  * 返回拒绝时的错误文案，null 表示放行。命中 secure 时仅 kv_get/kv_set 的「单键」
  * 操作可能被 [secureAccess] 放行（前端设置页经 AgentBridge 注入「仅 engines」策略）；
- * 批量写入/删除/列举/清空/导出 secure 一律拒绝。kv_import 由 KvStore.parseBackup
- * 拒绝 secure，kv_namespaces 单独隐藏 secure，二者不走本门禁。
+ * transfer_trust 互传凭据命名空间无例外，始终拒绝。
+ * 批量写入/删除/列举/清空/导出受保护命名空间一律拒绝。kv_import 由 KvStore.parseBackup
+ * 拒绝受保护命名空间，kv_namespaces 单独隐藏，二者不走本门禁。
  */
 fun kvSecureDenied(
     toolName: String,
@@ -33,15 +34,17 @@ fun kvSecureDenied(
 ): String? {
     val namespace = args.strArg("namespace")
     val key = args.strArg("key")
-    val targetsSecure = when (toolName) {
-        "kv_export" -> namespace == KvStore.SECURE_NAMESPACE || args.boolArg("include_secure") == true
+    val targetsProtected = when (toolName) {
+        "kv_export" -> (namespace != null && KvStore.isProtectedNamespace(namespace)) ||
+            args.boolArg("include_secure") == true
         "kv_get", "kv_set", "kv_delete", "kv_keys", "kv_clear" ->
-            namespace == KvStore.SECURE_NAMESPACE
+            namespace != null && KvStore.isProtectedNamespace(namespace)
         else -> false
     }
-    if (!targetsSecure) return null
+    if (!targetsProtected) return null
     val singleKeyReadWrite = toolName in setOf("kv_get", "kv_set") &&
-        key != null && args["items_json"] == null
+        key != null && args["items_json"] == null &&
+        namespace == KvStore.SECURE_NAMESPACE
     return if (singleKeyReadWrite && secureAccess(key)) null else KV_SECURE_DENIED_ERROR
 }
 
@@ -65,7 +68,7 @@ class KvTool(
         "kv_keys" -> "列出命名空间下的键名及剩余 TTL 秒数，可选 prefix 前缀过滤。"
         "kv_namespaces" -> "列出所有 KV 命名空间及其键数量。"
         "kv_clear" -> "清空整个命名空间的所有键，必须 confirm=true。"
-        "kv_export" -> "按命名空间导出 KV 备份 JSON（省略 namespace 或传 all 导出全部，all 永不包含 secure 敏感命名空间；全部导出上限 512KB）。只读操作。"
+        "kv_export" -> "按命名空间导出 KV 备份 JSON（省略 namespace 或传 all 导出全部，all 永不包含 secure 与 transfer_trust 凭据命名空间；全部导出上限 512KB）。只读操作。"
         "kv_import" -> "导入 kv_export 输出的 JSON 备份。merge（默认）同名键覆盖、其余保留；replace 先清空目标命名空间，必须 confirm=true。"
         else -> "KV 存储工具"
     }
@@ -101,7 +104,7 @@ class KvTool(
             required = listOf("namespace"),
         )
         "kv_export" -> schemaOf(
-            "namespace" to strParam("命名空间；省略或 all 导出全部（all 永不包含 secure）"),
+            "namespace" to strParam("命名空间；省略或 all 导出全部（all 永不包含 secure 与 transfer_trust）"),
             "include_expired" to boolParam("是否包含已过期键，默认 false"),
             "include_secure" to boolParam("仅当显式导出 secure 命名空间时需设为 true，默认 false"),
             required = emptyList(),
@@ -231,8 +234,8 @@ class KvTool(
     }
 
     private fun namespaces(): String {
-        // R96: secure 为系统敏感命名空间，不向工具/模型暴露其存在（实现取简：直接隐藏）。
-        val items = store.namespaces().filter { it.namespace != KvStore.SECURE_NAMESPACE }
+        // R96 + R81a 必修①: secure 与 transfer_trust 均为敏感命名空间，不向通用 KV 工具/模型暴露其存在。
+        val items = store.namespaces().filter { !KvStore.isProtectedNamespace(it.namespace) }
         return buildJsonObject {
             put("count", items.size)
             put("namespaces", buildJsonArray {
