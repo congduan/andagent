@@ -1,5 +1,7 @@
 package com.dc.andagent.tools
 
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothProfile
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +11,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * R122：BtHidCodec 纯 JVM 单测（不触碰 Android 框架）。
@@ -218,6 +221,103 @@ class BtHidCodecTest {
         assertSame(BtHidCodec.COMBO_DESCRIPTOR, BtHidCodec.descriptorFor("combo"))
         assertSame(BtHidCodec.COMBO_DESCRIPTOR, BtHidCodec.descriptorFor(null))
         assertNull(BtHidCodec.descriptorFor("gamepad"))
+    }
+
+    /* ------------------------- R152: text 报告间隔 ------------------------- */
+
+    @Test
+    fun reportGapsMsOnlySpacesTextReportsAfterFirst() {
+        assertEquals(5L, BtHidCodec.TEXT_REPORT_INTERVAL_MS)
+        assertArrayEquals(longArrayOf(0, 5, 5), BtHidCodec.reportGapsMs("text", 3))
+        assertArrayEquals(longArrayOf(0, 0, 0), BtHidCodec.reportGapsMs("key", 3))
+        assertArrayEquals(longArrayOf(0), BtHidCodec.reportGapsMs("text", 1))
+        assertArrayEquals(longArrayOf(), BtHidCodec.reportGapsMs("text", 0))
+        assertArrayEquals(longArrayOf(), BtHidCodec.reportGapsMs("text", -3))
+    }
+
+    /* ------------------------- R152: GET_REPORT 分派 ------------------------ */
+
+    @Test
+    fun getReportActionMatchesDeclaredModeAndInputOnly() {
+        val input = BtHidCodec.REPORT_TYPE_INPUT
+        assertEquals(1, input.toInt())
+        assertEquals(BtHidCodec.GetReportAction.REPLY_KEYBOARD, BtHidCodec.getReportAction("keyboard", input, 1))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("keyboard", input, 2))
+        assertEquals(BtHidCodec.GetReportAction.REPLY_MOUSE, BtHidCodec.getReportAction("mouse", input, 2))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("mouse", input, 1))
+        assertEquals(BtHidCodec.GetReportAction.REPLY_KEYBOARD, BtHidCodec.getReportAction("combo", input, 1))
+        assertEquals(BtHidCodec.GetReportAction.REPLY_MOUSE, BtHidCodec.getReportAction("combo", input, 2))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("combo", input, 3))
+        // 非 INPUT 报告类型（2/3）一律 unsupported
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("combo", 2.toByte(), 1))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("combo", 3.toByte(), 2))
+        // 未知 mode / 未声明 id
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("gamepad", input, 1))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction(null, input, 1))
+        assertEquals(BtHidCodec.GetReportAction.ERROR_UNSUPPORTED, BtHidCodec.getReportAction("combo", input, 0))
+    }
+
+    /* ------------------------- R152: awaitProxy ---------------------------- */
+
+    @Test
+    fun awaitProxyTimesOutWhenNoProxyBound() {
+        BtHidRegistry.bindProxy(null)
+        val start = System.nanoTime()
+        assertNull(BtHidRegistry.awaitProxy(50))
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        assertTrue("awaitProxy(50) 应至少等待约 50ms，实际 ${elapsedMs}ms", elapsedMs >= 40)
+    }
+
+    @Test
+    fun awaitProxyWakesWhenBoundFromAnotherThread() {
+        BtHidRegistry.bindProxy(null)
+        val profile = object : BluetoothProfile {
+            override fun getConnectedDevices(): MutableList<BluetoothDevice> = mutableListOf()
+            override fun getDevicesMatchingConnectionStates(states: IntArray?): MutableList<BluetoothDevice> = mutableListOf()
+            override fun getConnectionState(device: BluetoothDevice?): Int = 0
+        }
+        val result = AtomicReference<BluetoothProfile?>()
+        val waiter = Thread { result.set(BtHidRegistry.awaitProxy(3000)) }
+        waiter.start()
+        // R152f（review 必修 1）：轮询 proxyWaiterCount 确认 waiter 已进入等待，替代固定 sleep。
+        val deadline = System.currentTimeMillis() + 2000
+        while (BtHidRegistry.proxyWaiterCount() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+        }
+        assertTrue("等待线程应已进入 awaitProxy 等待", BtHidRegistry.proxyWaiterCount() > 0)
+        BtHidRegistry.bindProxy(profile)
+        waiter.join(2000)
+        assertFalse("等待线程应被 bindProxy 唤醒", waiter.isAlive)
+        assertSame(profile, result.get())
+        BtHidRegistry.bindProxy(null)
+    }
+
+    @Test
+    fun awaitProxyExitsEarlyWhenGenerationBumps() {
+        BtHidRegistry.bindProxy(null)
+        val original = BtHidRegistry.generation
+        try {
+            val token = original
+            val result = AtomicReference<BluetoothProfile?>()
+            val waiter = Thread { result.set(BtHidRegistry.awaitProxy(20_000, token)) }
+            waiter.start()
+            val deadline = System.currentTimeMillis() + 2000
+            while (BtHidRegistry.proxyWaiterCount() == 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(5)
+            }
+            assertTrue("等待线程应已进入 awaitProxy 等待", BtHidRegistry.proxyWaiterCount() > 0)
+            val start = System.nanoTime()
+            BtHidRegistry.generation = original + 1
+            waiter.join(1000)
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+            assertFalse("代际自增后等待应提前结束（不空等 20s），实际 ${elapsedMs}ms", waiter.isAlive)
+            assertNull(result.get())
+            assertTrue("应在 <1s 内返回，实际 ${elapsedMs}ms", elapsedMs < 1000)
+        } finally {
+            // 恢复初始代际，避免污染其他依赖 generation 的用例。
+            BtHidRegistry.generation = original
+            BtHidRegistry.bindProxy(null)
+        }
     }
 
     @Test

@@ -28,6 +28,47 @@ object BtHidCodec {
     const val KEYBOARD_REPORT_BYTES = 8
     const val MOUSE_REPORT_BYTES = 4
 
+    /**
+     * R152d：text 模式每条报告发送前的等待毫秒。iOS/旧 Windows 的轮询式 HID host 在
+     * 连续报告到达过快时会丢键/粘键（轮询周期内报告被覆盖），逐字符键入时留出间隔。
+     */
+    const val TEXT_REPORT_INTERVAL_MS = 5L
+
+    /** text 模式每条报告发送前的等待毫秒：首条 0，其余 TEXT_REPORT_INTERVAL_MS；非 text 全 0。 */
+    fun reportGapsMs(type: String, reportCount: Int): LongArray {
+        if (reportCount <= 0) return LongArray(0)
+        val isText = type.trim().lowercase() == "text"
+        return LongArray(reportCount) { i -> if (isText && i > 0) TEXT_REPORT_INTERVAL_MS else 0L }
+    }
+
+    /** 对齐 BluetoothHidDevice.REPORT_TYPE_INPUT；本层不 import Android 类，用字面常量。 */
+    const val REPORT_TYPE_INPUT: Byte = 1
+
+    enum class GetReportAction { REPLY_KEYBOARD, REPLY_MOUSE, ERROR_UNSUPPORTED }
+
+    /**
+     * R152d：GET_REPORT 应答策略（纯函数，PENDING 后台回调与 register 回调共用）。
+     * 只对本机声明过的 INPUT 报告回复：keyboard 模式仅键盘 Report ID、mouse 模式仅鼠标、
+     * combo 两者；其余（OUTPUT/FEATURE 类型、未声明的 ID、未知模式）显式 unsupported。
+     */
+    fun getReportAction(mode: String?, reportType: Byte, reportId: Int): GetReportAction {
+        if (reportType != REPORT_TYPE_INPUT) return GetReportAction.ERROR_UNSUPPORTED
+        val requestedKeyboard = reportId == REPORT_ID_KEYBOARD
+        val requestedMouse = reportId == REPORT_ID_MOUSE
+        val matchesMode = when (mode?.trim()?.lowercase()) {
+            "keyboard" -> requestedKeyboard
+            "mouse" -> requestedMouse
+            "combo" -> requestedKeyboard || requestedMouse
+            else -> false
+        }
+        return when {
+            !matchesMode -> GetReportAction.ERROR_UNSUPPORTED
+            requestedKeyboard -> GetReportAction.REPLY_KEYBOARD
+            requestedMouse -> GetReportAction.REPLY_MOUSE
+            else -> GetReportAction.ERROR_UNSUPPORTED
+        }
+    }
+
     /* -------------------------- modifier 位（bit 顺序固定） -------------------------- */
     const val MOD_LCTRL = 0x01
     const val MOD_LSHIFT = 0x02

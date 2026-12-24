@@ -36,11 +36,13 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.Condition
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * R74 收口刀 —— BLE GATT 通用客户端 + 经典蓝牙 SPP 串口 + USB bulk 原始传输。
@@ -175,32 +177,185 @@ private val CCCD_UUID: UUID = UUID.fromString(CccdCodec.UUID)
 
 /* --------------------------- session tables --------------------------- */
 
-/** 经典蓝牙 SPP 会话：一个 socket + 单读线程 + 入站字节队列（单点持有）。 */
-internal class SppSession(val mac: String, val socket: BluetoothSocket) {
-    val queue = LinkedBlockingQueue<ByteArray>()
+/** 会话队列容量（R152c）：高频 notify（IMU 100Hz）在两轮读之间无限堆积会吃光内存，
+ *  满则丢新保旧（队列保持时间序），并累计 dropped 供读取方观测。 */
+internal const val NOTIFY_QUEUE_CAPACITY = 256
+internal const val SPP_QUEUE_CAPACITY = 256
+
+/** 有界丢弃队列：满时 [offer] 返回 false 并 dropped++（丢新不丢旧），其余保持阻塞 poll
+ *  与时间序。R152f（review 必修 2）：内部改为 ReentrantLock + Condition + ArrayDeque，
+ *  增加 wakeEpoch/wakeWaiters 唤醒能力，让断连/判死时阻塞 poll 立刻返回而不空等 timeout。
+ *  纯 JVM，可单测。 */
+internal class BoundedDropQueue<T : Any>(capacity: Int) {
+    private val capacity: Int = if (capacity <= 0) 1 else capacity
+    private val lock = ReentrantLock()
+    private val notEmpty: Condition = lock.newCondition()
+    private val items = ArrayDeque<T>()
+    private val droppedCount = AtomicInteger(0)
+    /** 唤醒纪元：每次 wakeWaiters 自增，阻塞 poll 观察到变化即提前返回。 */
+    private var wakeEpochValue: Long = 0L
+
+    fun offer(item: T): Boolean = lock.withLock {
+        if (items.size >= capacity) {
+            droppedCount.incrementAndGet()
+            false
+        } else {
+            items.addLast(item)
+            notEmpty.signal()
+            true
+        }
+    }
+
+    /** 读当前唤醒纪元快照（调用方在进入阻塞 poll 前取得）。 */
+    fun wakeEpoch(): Long = lock.withLock { wakeEpochValue }
+
+    /** 唤醒所有阻塞等待者（断连/判死时调用），使其立刻结束 poll。 */
+    fun wakeWaiters() = lock.withLock {
+        wakeEpochValue++
+        notEmpty.signalAll()
+    }
+
+    /** 阻塞至多 timeoutMs；timeoutMs <= 0 立即返回。sinceEpoch 之后若发生 wakeWaiters，
+     *  或调用时 wakeEpoch 已领先，则立即返回当前可取元素（可能为 null）。 */
+    fun poll(timeoutMs: Long, sinceEpoch: Long = wakeEpoch()): T? {
+        if (timeoutMs <= 0) return pollNow()
+        lock.lock()
+        try {
+            var remainingNanos = timeoutMs * 1_000_000L
+            while (items.isEmpty() && wakeEpochValue == sinceEpoch) {
+                if (remainingNanos <= 0) break
+                try {
+                    remainingNanos = notEmpty.awaitNanos(remainingNanos)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            return items.removeFirstOrNull()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun pollNow(): T? = lock.withLock { items.removeFirstOrNull() }
+
+    fun drainTo(out: MutableList<T>): Int = lock.withLock {
+        val n = items.size
+        if (n > 0) {
+            out.addAll(items)
+            items.clear()
+        }
+        n
+    }
+
+    fun dropped(): Int = droppedCount.get()
+
+    fun size(): Int = lock.withLock { items.size }
+}
+
+/** 经典蓝牙 SPP 传输抽象（R152b）：把 BluetoothSocket 依赖挡在 [SocketSppTransport]
+ *  后面，[SppSession] 的 EOF/瞬态异常/关闭语义可在纯 JVM 单测中验证。 */
+internal interface SppTransport {
+    /** 返回读到的字节数；-1 = 正常 EOF；抛 IOException 等 = 读错误。 */
+    fun read(buf: ByteArray): Int
+    fun write(bytes: ByteArray)
+    fun close()
+}
+
+internal class SocketSppTransport(private val socket: BluetoothSocket) : SppTransport {
+    override fun read(buf: ByteArray): Int = socket.inputStream.read(buf)
+
+    override fun write(bytes: ByteArray) {
+        val out = socket.outputStream
+        out.write(bytes)
+        out.flush()
+    }
+
+    override fun close() {
+        socket.close()
+    }
+}
+
+/** R152e：写路径在持有输出锁后发现会话已判死（外层检查后等锁期间读线程判死）。 */
+internal class SppDisconnectedException(val reason: String?) :
+    Exception("SPP 会话已断开（${reason ?: "unknown"}）")
+
+/** 经典蓝牙 SPP 会话：一个 transport + 单读线程 + 入站字节队列（单点持有）。 */
+internal class SppSession(
+    val mac: String,
+    private val transport: SppTransport,
+    val queue: BoundedDropQueue<ByteArray> = BoundedDropQueue(SPP_QUEUE_CAPACITY),
+) {
     @Volatile var closed = false
+    /** 读线程退出时间戳：先写（与 deadReason 的 volatile 写构成发布屏障，看到 dead=true 时时间戳必可读）。 */
+    @Volatile var deadAtMs: Long? = null
+    /** 读线程退出原因：null=存活；"eof"=对端正常关闭；"io_error"=连续 3 次读失败。最后发布。 */
+    @Volatile var deadReason: String? = null
+    val dead: Boolean get() = deadReason != null
     private val outLock = Any()
 
     init {
         Thread {
             val buf = ByteArray(1024)
+            // 连续失败阈值 3：RFCOMM 偶发 IOException 属瞬态（对端短暂忙/蓝牙栈抖动），
+            // 单次异常就永久杀会话会让本可恢复的连接不可用；连续 3 次才判死。
+            var consecutiveFailures = 0
             while (!closed) {
-                val n = try { socket.inputStream.read(buf) } catch (_: Exception) { -1 }
-                if (n <= 0) break
+                val n = try {
+                    transport.read(buf)
+                } catch (_: Exception) {
+                    // 本地 close() 触发的读异常不标 dead（是主动关闭而非对端断开）。
+                    if (closed) break
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 3) {
+                        deadAtMs = System.currentTimeMillis()
+                        // R152e（review 必修 6）：先写时间戳、最后发布 reason，避免「dead=true 但时间戳还空」的中间态。
+                        deadReason = "io_error"
+                        queue.wakeWaiters()   // R152f（review 必修 2）：判死后唤醒阻塞 poll
+                        break
+                    }
+                    runCatching { Thread.sleep(20) }
+                    continue
+                }
+                if (n < 0) {
+                    if (!closed) {
+                        deadAtMs = System.currentTimeMillis()
+                        // R152e（review 必修 6）：先写时间戳、最后发布 reason，避免「dead=true 但时间戳还空」的中间态。
+                        deadReason = "eof"
+                        queue.wakeWaiters()   // R152f（review 必修 2）：判死后唤醒阻塞 poll
+                    }
+                    break
+                }
+                if (n == 0) {
+                    // 0 字节按瞬态失败计数处理，避免空读忙转。
+                    if (closed) break
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 3) {
+                        deadAtMs = System.currentTimeMillis()
+                        // R152e（review 必修 6）：先写时间戳、最后发布 reason，避免「dead=true 但时间戳还空」的中间态。
+                        deadReason = "io_error"
+                        queue.wakeWaiters()   // R152f（review 必修 2）：判死后唤醒阻塞 poll
+                        break
+                    }
+                    runCatching { Thread.sleep(20) }
+                    continue
+                }
+                consecutiveFailures = 0
                 queue.offer(buf.copyOf(n))
             }
         }.apply { isDaemon = true; start() }
     }
 
     fun write(bytes: ByteArray): Int = synchronized(outLock) {
-        socket.outputStream.write(bytes)
-        socket.outputStream.flush()
+        // R152e（review 必修 5）：拿到输出锁后再复核 dead——外层检查通过后等锁期间读线程可能已判死。
+        if (dead) throw SppDisconnectedException(deadReason)
+        transport.write(bytes)
         bytes.size
     }
 
     fun close() {
         closed = true
-        runCatching { socket.close() }
+        runCatching { transport.close() }
     }
 }
 
@@ -210,6 +365,32 @@ internal object SppSessions {
 
 internal data class NotifiedValue(val bytes: ByteArray, val atMs: Long)
 
+/** R152f（review 必修 3）：GATT 断连信息的不可变快照；atMs 与 status 原子同时发布。 */
+internal data class DisconnectInfo(val atMs: Long, val status: Int?)
+
+/** R152f（review 必修 3）：CAS 发布断连快照——首次 atMs 优先，status 取最新非空。 */
+private fun AtomicReference<DisconnectInfo?>.publishDisconnect(atMs: Long, status: Int?): DisconnectInfo {
+    while (true) {
+        val prev = get()
+        val next = DisconnectInfo(prev?.atMs ?: atMs, status ?: prev?.status)
+        if (compareAndSet(prev, next)) return next
+    }
+}
+
+internal data class GattTerminal(val info: DisconnectInfo?, val disconnected: Boolean)
+
+/** R152g（review 必修 1）：先读 active 再读 disconnect 快照。由 markDisconnected / 断连回调
+ *  写入的 active=false 顺序是「CAS 发布 DisconnectInfo → active.set(false) → wakeWaiters()」，
+ *  因此观察到这类 active==false 时 disconnect 必已发布；所有断连字段都从这一个快照派生，
+ *  避免出现 disconnected=true 却没有 disconnectedAtMs/gattStatus 的发布窗口。
+ *  R152h（review 建议 2）：notify_stop 单独 active.set(false) 不发布 DisconnectInfo，
+ *  此时允许 disconnected=true 且 info=null（时间戳省略、status 显示 ?），属既有约定。 */
+internal fun gattTerminal(session: GattNotifySession): GattTerminal {
+    val notActive = !session.active.get()
+    val info = session.disconnect
+    return GattTerminal(info, notActive || info != null)
+}
+
 /** BLE 通知会话：保持 GATT 连接，回调把值塞进队列；active=false 后不再收集（防泄漏）。 */
 internal class GattNotifySession(
     val mac: String,
@@ -217,9 +398,24 @@ internal class GattNotifySession(
     val gatt: BluetoothGatt,
     val characteristic: BluetoothGattCharacteristic?,
     val cccd: BluetoothGattDescriptor?,
-    val queue: LinkedBlockingQueue<NotifiedValue> = LinkedBlockingQueue(),
+    val queue: BoundedDropQueue<NotifiedValue> = BoundedDropQueue(NOTIFY_QUEUE_CAPACITY),
     val active: AtomicBoolean = AtomicBoolean(true),
-)
+    /** R152f（review 必修 3）：单一原子断连状态源；同一次 notify_start 的回调与 session 共用。 */
+    val disconnectRef: AtomicReference<DisconnectInfo?> = AtomicReference(null),
+) {
+    /** 断连信息只读派生（保持既有字段名，兼容已有测试/调用方）。 */
+    val disconnect: DisconnectInfo? get() = disconnectRef.get()
+    val disconnectedAtMs: Long? get() = disconnect?.atMs
+    val disconnectStatus: Int? get() = disconnect?.status
+
+    /** R152f（review 必修 3）：CAS 发布不可变 DisconnectInfo 后才停收集并唤醒等待者。
+     *  首次时间戳优先，status 取最新非空（null 不覆盖已有值）。 */
+    fun markDisconnected(atMs: Long, status: Int? = null) {
+        disconnectRef.publishDisconnect(atMs, status)
+        active.set(false)
+        queue.wakeWaiters()
+    }
+}
 
 internal object GattNotifySessions {
     val sessions = ConcurrentHashMap<String, GattNotifySession>()
@@ -249,14 +445,15 @@ class BleGattSppTool(
         "ble_gatt" ->
             "BLE GATT 通用客户端：action=services 连设备列服务/特征（uuid/properties 位/权限）；read 读特征值（hex+UTF-8+base64 三视图）；" +
                 "write 写特征值（value_hex|value_text，write_type=write|write_no_rsp，destructive）；notify_start 写 CCCD 0x2902=0x0001 并注册回调，" +
-                "notify_read 返回窗口内通知值（多包给 count+间隔），notify_stop 写 0x0000 并注销。连接/发现/读超时 8s/6s/6s，用完 finally disconnect+close。"
+                "notify_read 返回窗口内通知值（多包给 count+间隔），notify_stop 写 0x0000 并注销。连接/发现/读超时 8s/6s/6s，用完 finally disconnect+close。" +
+                "断连后 notify_read 返回 DISCONNECTED（需 notify_stop 后重新 notify_start）。"
         "ble_gatt_descriptors" ->
             "BLE GATT descriptor 读写（Client Characteristic Config 0x2902 等高级用法）：action=read 读值，write 写值（value 十六进制，destructive）。" +
                 "经 service/characteristic 定位 descriptor；省略 descriptor 时默认 2902。"
         "bt_spp_open" ->
             "经典蓝牙 SPP 串口：createRfcommSocketToServiceRecord（secure=false 走 insecure 变体）连接设备，12s 连接超时（超时关闭 socket 取消阻塞的 connect），" +
-                "返回 handle。会话由 ConcurrentHashMap 单点持有，供 bt_spp_read/write 复用。"
-        "bt_spp_read" -> "读取 SPP 串口字节（默认 1s 窗口、4096 字节），返回 hex + UTF-8 + base64 三视图；窗口内无数据如实 NO_DATA。"
+                "返回 handle。会话由 ConcurrentHashMap 单点持有，供 bt_spp_read/write 复用；会话断开后 read 返回 DISCONNECTED、write 明确报错，需 close 后重新 open。"
+        "bt_spp_read" -> "读取 SPP 串口字节（默认 1s 窗口、4096 字节），返回 hex + UTF-8 + base64 三视图；窗口内无数据如实 NO_DATA。对端断开（EOF/连续读失败）后返回 DISCONNECTED，需 bt_spp_close 后重新 bt_spp_open。"
         "bt_spp_write" -> "向 SPP 串口发送 data_hex 或 data_text（destructive）。"
         "bt_spp_close" -> "关闭 SPP 会话并释放 socket。"
         "usb_bulk" ->
@@ -609,12 +806,27 @@ class BleGattSppTool(
         val setupError = AtomicReference<String?>(null)
         val charRef = AtomicReference<BluetoothGattCharacteristic?>(null)
         val cccdRef = AtomicReference<BluetoothGattDescriptor?>(null)
-        val queue = LinkedBlockingQueue<NotifiedValue>()
+        val queue = BoundedDropQueue<NotifiedValue>(NOTIFY_QUEUE_CAPACITY)
         val active = AtomicBoolean(true)
+        val sessionRef = AtomicReference<GattNotifySession?>(null)
+        // R152f（review 必修 3）：回调与 session 共用同一个不可变 DisconnectInfo 原子引用，
+        // 断连信息一次性发布（atMs/status 同时可见），不再有入表前回填交接窗口。
+        val disconnectRef = AtomicReference<DisconnectInfo?>(null)
 
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                 connectState.set(newState); connectStatus.set(status); connectLatch.countDown()
+                // 假设证伪兜底：个别 ROM 断链只给 status!=GATT_SUCCESS 而不给 DISCONNECTED，
+                // 因此两种信号都视为断开（连接建立阶段仍未 CONNECTED，既有错误路径不变）。
+                val disconnected = newState == BluetoothProfile.STATE_DISCONNECTED ||
+                    (status != BluetoothGatt.GATT_SUCCESS && newState != BluetoothProfile.STATE_CONNECTED)
+                if (disconnected) {
+                    val now = System.currentTimeMillis()
+                    // R152f（review 必修 3）：CAS 发布（保留首次 atMs、最新 status）→ 停收集 → 通知 session。
+                    disconnectRef.publishDisconnect(now, status)
+                    active.set(false)
+                    sessionRef.get()?.markDisconnected(now, status)
+                }
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -679,9 +891,16 @@ class BleGattSppTool(
             if (cccdStatus.get() != BluetoothGatt.GATT_SUCCESS) {
                 return "ERROR: 写 CCCD 0x0001 失败（status=${cccdStatus.get()}）"
             }
-            GattNotifySessions.sessions[key] = GattNotifySession(
+            val session = GattNotifySession(
                 device.address, charUuid.toString(), gatt, charRef.get(), cccdRef.get(), queue, active,
+                disconnectRef,
             )
+            sessionRef.set(session)
+            // R152f（review 必修 3）：入表前复核终态——通知启用完成前已断连则拒绝发布成功会话。
+            disconnectRef.get()?.let { info ->
+                return "ERROR: GATT 在通知启用完成前已断开（status=${info.status ?: "?"}）；请重试 notify_start"
+            }
+            GattNotifySessions.sessions[key] = session
             stored = true
             buildJsonObject {
                 put("status", "OK")
@@ -705,15 +924,36 @@ class BleGattSppTool(
         val session = GattNotifySessions.sessions[key]
             ?: return "ERROR: 没有活跃的通知会话；先 notify_start"
         val timeout = (args.intArg("timeout_ms") ?: 3000).coerceIn(0, 60000)
+        // R152f（review 必修 2）：先取 epoch 快照，再读入口终态；入口值只决定是否阻塞等待。
+        // R152g（review 必修 1）：入口终态复用 gattTerminal，保持 active→disconnect 读取顺序。
+        val epoch = session.queue.wakeEpoch()
+        val entryDisconnected = gattTerminal(session).disconnected
         val values = mutableListOf<NotifiedValue>()
-        session.queue.poll(timeout.toLong(), TimeUnit.MILLISECONDS)?.let { values.add(it) }
+        if (entryDisconnected) {
+            session.queue.pollNow()?.let { values.add(it) }
+        } else {
+            session.queue.poll(timeout.toLong(), epoch)?.let { values.add(it) }
+        }
         session.queue.drainTo(values)
+        // R152f（review 必修 2/3）：poll+drain 后重读一次终态快照，所有返回字段都由新快照派生。
+        // R152g（review 必修 1）：用 gattTerminal 单次快照，所有断连字段（含 disconnected）同源。
+        val terminal = gattTerminal(session)
+        val info = terminal.info
+        val disconnected = terminal.disconnected
         return buildJsonObject {
-            put("status", if (values.isEmpty()) "NO_DATA" else "OK")
+            put(
+                "status",
+                when {
+                    values.isNotEmpty() -> "OK"
+                    disconnected -> "DISCONNECTED"
+                    else -> "NO_DATA"
+                },
+            )
             put("action", "notify_read")
             put("mac", mac)
             put("characteristic", BleUuids.short(charUuid.toString()))
             put("count", values.size)
+            put("dropped", session.queue.dropped())
             putJsonArray("values") {
                 values.forEach { v ->
                     add(buildJsonObject { putViews(HexValueCodec.views(v.bytes)); put("atMs", v.atMs) })
@@ -722,7 +962,29 @@ class BleGattSppTool(
             putJsonArray("intervalsMs") {
                 for (i in 1 until values.size) add(JsonPrimitive(values[i].atMs - values[i - 1].atMs))
             }
-            if (values.isEmpty()) {
+            if (values.isNotEmpty()) {
+                if (disconnected) {
+                    put("disconnected", true)
+                    info?.let {
+                        put("disconnectedAtMs", it.atMs)
+                        it.status?.let { st -> put("gattStatus", st) }
+                    }
+                    // R152f：有缓存值时仍为 OK，文案与 disconnected=true 保持一致。
+                    put(
+                        "note",
+                        "已读取缓存通知 ${values.size} 条，但 GATT 连接已断开（status=${info?.status ?: "?"}）；先 ble_gatt action=notify_stop 释放旧会话，再 notify_start 重连",
+                    )
+                }
+            } else if (disconnected) {
+                info?.let {
+                    put("disconnectedAtMs", it.atMs)
+                    it.status?.let { st -> put("gattStatus", st) }
+                }
+                put(
+                    "note",
+                    "GATT 连接已断开（status=${info?.status ?: "?"}），通知收集已停止；先 ble_gatt action=notify_stop 释放旧会话，再 notify_start 重连",
+                )
+            } else {
                 put("note", "窗口 ${timeout}ms 内未收到通知；确认对端在发送、CCCD 已启用，或增大 timeout_ms")
             }
         }.toString()
@@ -849,7 +1111,7 @@ class BleGattSppTool(
             return "ERROR: SPP 未连接（对端可能未开机/未开放该 UUID/拒绝配对）"
         }
         val handle = UUID.randomUUID().toString()
-        SppSessions.sessions[handle] = SppSession(mac, socket)
+        SppSessions.sessions[handle] = SppSession(mac, SocketSppTransport(socket))
         return buildJsonObject {
             put("status", "OK")
             put("handle", handle)
@@ -865,21 +1127,55 @@ class BleGattSppTool(
         val session = SppSessions.sessions[handle] ?: return "ERROR: handle 不存在或已关闭"
         val timeout = (args.intArg("timeout_ms") ?: 1000).coerceIn(0, 60000)
         val max = (args.intArg("max_bytes") ?: 4096).coerceIn(1, 65536)
+        // R152f（review 必修 2）：先取 epoch 快照，再读入口终态；入口值只决定是否阻塞等待。
+        val epoch = session.queue.wakeEpoch()
+        val entryDead = session.dead
         val out = ByteArrayOutputStream()
-        session.queue.poll(timeout.toLong(), TimeUnit.MILLISECONDS)?.let { first ->
-            out.write(first, 0, minOf(first.size, max))
+        if (entryDead) {
+            session.queue.pollNow()?.let { first -> out.write(first, 0, minOf(first.size, max)) }
+        } else {
+            session.queue.poll(timeout.toLong(), epoch)?.let { first -> out.write(first, 0, minOf(first.size, max)) }
         }
         while (out.size() < max) {
-            val chunk = session.queue.poll() ?: break
+            val chunk = session.queue.pollNow() ?: break
             out.write(chunk, 0, minOf(chunk.size, max - out.size()))
         }
         val bytes = out.toByteArray()
+        // R152f（review 必修 2）：poll+drain 后重读终态，用新值决定 status/断连字段/note。
+        // R152g（review 必修 1）：先读 deadReason 再读 deadAtMs，并以 reason != null 作为 dead
+        // 判定（deadReason 最后发布、deadAtMs 先写），避免多次读 volatile 出现「dead=true 但
+        // reason=null / atMs 缺失」的窗口。
+        val deadReason = session.deadReason
+        val deadAtMs = session.deadAtMs
+        val dead = deadReason != null
         return buildJsonObject {
-            put("status", if (bytes.isEmpty()) "NO_DATA" else "OK")
+            put(
+                "status",
+                when {
+                    bytes.isNotEmpty() -> "OK"
+                    dead -> "DISCONNECTED"
+                    else -> "NO_DATA"
+                },
+            )
             put("handle", handle)
             put("mac", session.mac)
+            put("dropped", session.queue.dropped())
             putViews(HexValueCodec.views(bytes))
-            if (bytes.isEmpty()) put("note", "窗口 ${timeout}ms 内无数据；对端可能未发送或会话已断开")
+            if (bytes.isNotEmpty()) {
+                if (dead) {
+                    put("disconnected", true)
+                    deadReason?.let { put("disconnectReason", it) }
+                    deadAtMs?.let { put("disconnectedAtMs", it) }
+                    // R152f：有缓存数据时仍为 OK，文案与 disconnected=true 保持一致。
+                    put("note", "已读取缓存数据 ${bytes.size} 字节，但对端已断开（$deadReason）；bt_spp_close 后重新 bt_spp_open")
+                }
+            } else if (dead) {
+                deadReason?.let { put("disconnectReason", it) }
+                deadAtMs?.let { put("disconnectedAtMs", it) }
+                put("note", "对端已断开（$deadReason）；bt_spp_close 后重新 bt_spp_open")
+            } else {
+                put("note", "窗口 ${timeout}ms 内无数据；对端可能未发送或会话已断开")
+            }
         }.toString()
     }
 
@@ -892,8 +1188,17 @@ class BleGattSppTool(
         val bytes = if (text != null) text.toByteArray(Charsets.UTF_8)
             else HexValueCodec.parseHex(hex) ?: return "ERROR: data_hex 不是合法十六进制"
         if (bytes.isEmpty()) return "ERROR: 写入数据为空"
+        // R152b：参数校验在前、断连判定在后（参数错误先报，不给断连掩盖）。
+        if (session.dead) {
+            return "ERROR: SPP 会话已断开（${session.deadReason}）；bt_spp_close 后重新 bt_spp_open"
+        }
         val written = runCatching { session.write(bytes) }
-            .getOrElse { return "ERROR: SPP 写入失败：${it.message ?: it.javaClass.simpleName}" }
+            .getOrElse {
+                if (it is SppDisconnectedException) {
+                    return "ERROR: ${it.message}；bt_spp_close 后重新 bt_spp_open"
+                }
+                return "ERROR: SPP 写入失败：${it.message ?: it.javaClass.simpleName}"
+            }
         return buildJsonObject {
             put("status", "OK")
             put("handle", handle)

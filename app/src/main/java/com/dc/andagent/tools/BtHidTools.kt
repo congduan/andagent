@@ -62,6 +62,66 @@ object BtHidRegistry {
     @Volatile var generation: Long = 0L
 
     private val connected = LinkedHashMap<String, BluetoothDevice>()
+    private val stateMonitor = Object()
+    /** R152f（review 必修 1）：当前阻塞在 awaitProxy 内的等待者数量（受 stateMonitor 保护），
+     *  供纯 JVM 单测确定性确认等待者已进入等待，替代脆弱固定 sleep。 */
+    private var waiterCount = 0
+
+    /**
+     * R152d：proxy/registered 写入统一走这里并 notifyAll，让锁外 [awaitProxy] 的等待方
+     * 被唤醒（wait/notify 非轮询）。保持纯 JVM 可测、只用 java.util 并发。
+     */
+    fun bindProxy(p: BluetoothProfile?) {
+        synchronized(stateMonitor) {
+            proxy = p
+            stateMonitor.notifyAll()
+        }
+    }
+
+    fun markRegistered(v: Boolean) {
+        synchronized(stateMonitor) {
+            registered = v
+            stateMonitor.notifyAll()
+        }
+    }
+
+    /** R152f（review 必修 1）：当前等待者数量快照。 */
+    internal fun proxyWaiterCount(): Int = synchronized(stateMonitor) { waiterCount }
+
+    /**
+     * 锁外阻塞等待 proxy 就绪（wait/notify，非轮询）；超时返回 null。
+     * R152f（review 必修 1）：可选 token 为调用方入口代际；代际自增（unregister/register）
+     * 后循环条件立即失效，不再空等 20s。等待分段上限 50ms 仅作代际兜底复查，正常仍由
+     * bindProxy/markRegistered 的 notifyAll 即时唤醒。
+     */
+    fun awaitProxy(timeoutMs: Long, token: Long = -1L): BluetoothProfile? {
+        synchronized(stateMonitor) {
+            if (proxy != null || timeoutMs <= 0) return proxy
+            if (token >= 0 && BtHidRegistry.generation != token) return proxy
+            val deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L
+            waiterCount++
+            try {
+                while (proxy == null && (token < 0 || BtHidRegistry.generation == token)) {
+                    val remainingNanos = deadlineNanos - System.nanoTime()
+                    if (remainingNanos <= 0) break
+                    // 分段等待：不改变 notify 语义，但代际变化即使未伴随 notify 也能及时退出。
+                    val sliceNanos = minOf(remainingNanos, 50_000_000L)
+                    val waitMs = sliceNanos / 1_000_000L
+                    val waitNs = (sliceNanos % 1_000_000L).toInt()
+                    if (waitMs <= 0 && waitNs <= 0) break
+                    try {
+                        stateMonitor.wait(waitMs, waitNs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return proxy
+                    }
+                }
+            } finally {
+                waiterCount--
+            }
+            return proxy
+        }
+    }
 
     @Synchronized fun onConnected(d: BluetoothDevice) { connected[d.address.uppercase()] = d }
 
@@ -71,15 +131,18 @@ object BtHidRegistry {
 
     @Synchronized fun snapshot(): List<BluetoothDevice> = connected.values.toList()
 
-    /** MAC 精确匹配或名称模糊匹配；只在本机已连接的 HID host 里找。 */
-    @Synchronized fun resolve(ref: String): BluetoothDevice? {
+    /** MAC 精确匹配优先，其次名称模糊匹配；纯查找，不改全局表。 */
+    fun resolveIn(devices: List<BluetoothDevice>, ref: String): BluetoothDevice? {
         val key = ref.trim()
         if (BluetoothAdapter.checkBluetoothAddress(key)) {
-            connected[key.uppercase()]?.let { return it }
+            devices.firstOrNull { it.address.equals(key, ignoreCase = true) }?.let { return it }
         }
-        return connected.values.firstOrNull { (it.name ?: "").contains(key, ignoreCase = true) }
-            ?: connected.values.firstOrNull { it.address.equals(key, ignoreCase = true) }
+        return devices.firstOrNull { (it.name ?: "").contains(key, ignoreCase = true) }
+            ?: devices.firstOrNull { it.address.equals(key, ignoreCase = true) }
     }
+
+    /** MAC 精确匹配或名称模糊匹配；只在本机已连接的 HID host 里找。 */
+    @Synchronized fun resolve(ref: String): BluetoothDevice? = resolveIn(connected.values.toList(), ref)
 }
 
 @SuppressLint("MissingPermission", "NewApi")
@@ -134,6 +197,12 @@ class BtHidTool(private val context: Context, override val name: String) : Tool 
 @SuppressLint("MissingPermission", "NewApi")
 private object BtHidRuntime {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    /** R152h（review 必修 1）：长等待的后台绑定/发布任务独占线程——绝不能与 registerApp 回调共用
+     *  同一单线程 executor，否则任务阻塞等待 lifecycleLock 时会把回调排在身后，
+     *  持锁等 onAppStatusChanged 的一方（ensureSubmitted）就会被阻塞到假超时。 */
+    private val bindingExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "andagent-hid-binding").apply { isDaemon = true }
+    }
     // 用 Any? 持有回调强引用（callbackRef 与 callback 的类型都不进公共签名）。真正的
     // API 26/27 隔离边界是 BtHidTool.execute 的 SDK_INT>=28 检查——检查通过才进入本 object。
     @Volatile private var callbackRef: Any? = null
@@ -148,6 +217,11 @@ private object BtHidRuntime {
         val gen: Long,
     )
     @Volatile private var pendingSubmit: PendingSubmit? = null
+    /** R152e（review 必修 3）：register 返回 PENDING 后、后台任务尚未拿到 proxy 的窗口内
+     *  pendingSubmit 仍为 null；记下「正在绑定」的代际号，send 据此决定是否等待 proxy。
+     *  R152g（review 必修 2）：改为 AtomicLong，后台任务 finally 可无锁 CAS 清理，不再抢
+     *  lifecycleLock（否则会与持锁等待 onAppStatusChanged 的一方形成等待环）。 */
+    private val bindingGen = java.util.concurrent.atomic.AtomicLong(-1L)
 
     /**
      * R135：确保 pendingSubmit 已真正提交 registerApp（惰性触发）。提交后等
@@ -155,6 +229,11 @@ private object BtHidRuntime {
      */
     private fun ensureSubmitted(): String? {
         val pending = pendingSubmit ?: return null
+        // R152f（review 必修 1）：旧轮 pending 不得被再次提交——代际已变或 proxy 已易主即作废。
+        if (pending.gen != BtHidRegistry.generation || pending.hid !== BtHidRegistry.proxy) {
+            pendingSubmit = null
+            return "ERROR: HID 注册轮次已变更（并发 register/unregister），旧提交已作废；请重新 bt_hid_register"
+        }
         if (BtHidRegistry.registered) { pendingSubmit = null; return null }
         val sdp = BluetoothHidDeviceAppSdpSettings(
             pending.sdpName,
@@ -177,7 +256,7 @@ private object BtHidRuntime {
             override fun onAppStatusChanged(pluggedDevice: android.bluetooth.BluetoothDevice?, registered: Boolean) {
                 if (pending.gen != BtHidRegistry.generation) return
                 ok.set(registered)
-                BtHidRegistry.registered = registered
+                BtHidRegistry.markRegistered(registered)
                 latch.countDown()
             }
             override fun onConnectionStateChanged(device: android.bluetooth.BluetoothDevice?, state: Int) {
@@ -189,6 +268,21 @@ private object BtHidRuntime {
             override fun onVirtualCableUnplug(device: android.bluetooth.BluetoothDevice?) {
                 if (pending.gen != BtHidRegistry.generation) return
                 device?.let { BtHidRegistry.onDisconnected(it) }
+            }
+            // R152d：PENDING 窗口内 host 可能发 GET_REPORT，此前匿名回调缺此方法无人应答。
+            override fun onGetReport(device: android.bluetooth.BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
+                if (pending.gen != BtHidRegistry.generation) return
+                if (device == null) return
+                runCatching {
+                    when (BtHidCodec.getReportAction(pending.mode, type, id.toInt())) {
+                        BtHidCodec.GetReportAction.REPLY_KEYBOARD ->
+                            pending.hid.replyReport(device, type, id, BtHidCodec.keyboardReport())
+                        BtHidCodec.GetReportAction.REPLY_MOUSE ->
+                            pending.hid.replyReport(device, type, id, BtHidCodec.mouseReport())
+                        BtHidCodec.GetReportAction.ERROR_UNSUPPORTED ->
+                            pending.hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                    }
+                }
             }
         }
         val accepted = runCatching { pending.hid.registerApp(sdp, null, qos, executor, cb) }.getOrDefault(false)
@@ -213,16 +307,25 @@ private object BtHidRuntime {
 
     private val lifecycleLock = Object()
 
-    fun execute(context: Context, name: String, args: JsonObject): String =
-        synchronized(lifecycleLock) {
+    /** R152e（review 必修 1）：一次 bt_hid_send 的多条报告（按下+释放、逐字符）必须连续发出，
+     *  否则两个并发 send 会交错成 A按下 B按下 A释放 B释放。等待 proxy 不持此锁。 */
+    private val sendLock = Any()
+    // 锁序：sendLock → lifecycleLock → stateMonitor；register/status/unregister 只拿
+    // lifecycleLock → stateMonitor，无反向嵌套，不会死锁。
+
+    fun execute(context: Context, name: String, args: JsonObject): String {
+        // R152d：bt_hid_send 不进外层锁——它内部要锁外等 proxy（最长 20s），若整体持锁会
+        // 阻塞同期 bt_hid_status/bt_hid_unregister 响应。其余三工具仍在外层锁内。
+        if (name == "bt_hid_send") return send(args)
+        return synchronized(lifecycleLock) {
             when (name) {
                 "bt_hid_register" -> register(context, args)
                 "bt_hid_status" -> status()
-                "bt_hid_send" -> send(args)
                 "bt_hid_unregister" -> unregister()
                 else -> "ERROR: 未知工具 $name"
             }
         }
+    }
 
     private fun permissionError(context: Context): String? =
         if (Build.VERSION.SDK_INT >= 31 &&
@@ -241,8 +344,11 @@ private object BtHidRuntime {
     /** 复位全局状态（不 close proxy）。 */
     private fun resetState() {
         callbackRef = null
-        BtHidRegistry.registered = false
-        BtHidRegistry.proxy = null
+        // R152f（review 必修 1）：复位时一并丢弃待提交参数，避免旧轮 pending 残留。
+        pendingSubmit = null
+        bindingGen.set(-1L)
+        BtHidRegistry.markRegistered(false)
+        BtHidRegistry.bindProxy(null)
         BtHidRegistry.clear()
     }
 
@@ -315,8 +421,8 @@ private object BtHidRuntime {
             override fun onServiceDisconnected(type: Int) {
                 if (gen != BtHidRegistry.generation) return   // 迟到回调不碰新一轮状态（必修 3）
                 if (type == BluetoothProfile.HID_DEVICE) {
-                    BtHidRegistry.proxy = null
-                    BtHidRegistry.registered = false
+                    BtHidRegistry.bindProxy(null)
+                    BtHidRegistry.markRegistered(false)
                     BtHidRegistry.clear()
                 }
             }
@@ -337,19 +443,38 @@ private object BtHidRuntime {
         // 不再算失败。绑定完成前返回 PENDING；后台任务等 proxy 到达后自动完成注册。
         // listener 保持存活（gen 不作废），迟到回调会写入 holder 并触发后台提交。
         if (!proxyLatch.await(3, TimeUnit.SECONDS) && holder.proxy == null) {
-            executor.execute {
-                // 后台等绑定完成（最长 60s；getProfileProxy 慢但几乎总会到）。
-                // proxy 到达：写入 registry + 记录待提交参数；registerApp 的实际提交
-                // 由 bt_hid_status/bt_hid_send 的惰性检查触发（见 ensureSubmitted()）。
-                val got = proxyLatch.await(60, TimeUnit.SECONDS)
-                if (!got || gen != BtHidRegistry.generation) return@execute
-                val hidLate = holder.proxy as? BluetoothHidDevice ?: return@execute
-                runCatching { hidLate.getConnectedDevices().forEach { BtHidRegistry.onConnected(it) } }
-                BtHidRegistry.proxy = hidLate
-                BtHidRegistry.adapter = adapter
-                BtHidRegistry.mode = mode
-                BtHidRegistry.sdpName = sdpName
-                pendingSubmit = PendingSubmit(hidLate, adapter, sdpName, mode, descriptor, gen)
+            bindingGen.set(gen)
+            bindingExecutor.execute {
+                try {
+                    // 后台等绑定完成（最长 60s；getProfileProxy 慢但几乎总会到）。
+                    // proxy 到达：写入 registry + 记录待提交参数；registerApp 的实际提交
+                    // 由 bt_hid_status/bt_hid_send 的惰性检查触发（见 ensureSubmitted()）。
+                    val got = proxyLatch.await(60, TimeUnit.SECONDS)
+                    if (!got) return@execute
+                    // R152f（review 必修 1）：全部发布放进 lifecycleLock 并在锁内复核代际，
+                    // 防止发布途中并发 unregister/register 后写回旧值或覆盖新一轮 proxy。
+                    // 写入顺序：pendingSubmit → adapter/mode/sdpName → 最后 bindProxy。
+                    synchronized(lifecycleLock) {
+                        if (gen != BtHidRegistry.generation) return@execute
+                        val hidLate = holder.proxy as? BluetoothHidDevice ?: return@execute
+                        runCatching { hidLate.getConnectedDevices().forEach { BtHidRegistry.onConnected(it) } }
+                        // R152d：先登记待提交参数再发布 proxy——awaitProxy 的等待方被唤醒后
+                        // 立刻能观察到 pendingSubmit，不会出现「proxy 已到但 pending 还空」的窗口。
+                        pendingSubmit = PendingSubmit(hidLate, adapter, sdpName, mode, descriptor, gen)
+                        BtHidRegistry.adapter = adapter
+                        BtHidRegistry.mode = mode
+                        BtHidRegistry.sdpName = sdpName
+                        // R152g（review 必修 2）：成功路径在锁内清理绑定代际，锁外 finally 无需再抢锁。
+                        bindingGen.set(-1L)
+                        BtHidRegistry.bindProxy(hidLate)
+                    }
+                } finally {
+                    // R152g（review 必修 2）：成功路径已在锁内清理；这里只处理早退分支，无锁 CAS
+                    // 不抢 lifecycleLock，避免与持锁等待 onAppStatusChanged 的一方形成等待环。
+                    // R152h（review 必修 1）：绑定任务在独立 bindingExecutor 上、registerApp 回调在
+                    // executor 上，二者已分线程；锁外 CAS 不抢锁的理由仍然成立（不阻塞持锁等回调者）。
+                    bindingGen.compareAndSet(gen, -1L)
+                }
             }
             return buildJsonObject {
                 put("status", "PENDING")
@@ -389,7 +514,7 @@ private object BtHidRuntime {
             override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
                 if (gen != BtHidRegistry.generation) return   // 迟到回调不改全局状态（必修 3）
                 appRegistered.set(registered)
-                BtHidRegistry.registered = registered
+                BtHidRegistry.markRegistered(registered)
                 appLatch.countDown()
             }
 
@@ -408,26 +533,17 @@ private object BtHidRuntime {
                 // 描述符还声明了 1B LED OUTPUT 报告——对 OUTPUT/FEATURE 的 GET_REPORT 本应用
                 // 对应值回复，但本工具不维护 LED 状态镜像，按 Codex review 必修 3 显式
                 // reportError(unsupported)，不给主机一个错误长度的伪答案。
-                if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                    runCatching { proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ) }
-                    return
+                // R152d：分派规则与 PENDING 后台回调共用 BtHidCodec.getReportAction。
+                runCatching {
+                    when (BtHidCodec.getReportAction(BtHidRegistry.mode, type, id.toInt())) {
+                        BtHidCodec.GetReportAction.REPLY_KEYBOARD ->
+                            proxy.replyReport(device, type, id, BtHidCodec.keyboardReport())
+                        BtHidCodec.GetReportAction.REPLY_MOUSE ->
+                            proxy.replyReport(device, type, id, BtHidCodec.mouseReport())
+                        BtHidCodec.GetReportAction.ERROR_UNSUPPORTED ->
+                            proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ)
+                    }
                 }
-                // Codex review 建议 2：按已声明的 Report ID + 当前模式校验——本模式没声明的
-                // ID、或与本机角色不符的请求，回 protocol error 而不是错误长度的伪答案。
-                val requestedMouse = id.toInt() == BtHidCodec.REPORT_ID_MOUSE
-                val requestedKeyboard = id.toInt() == BtHidCodec.REPORT_ID_KEYBOARD
-                val mode = BtHidRegistry.mode
-                val matchesMode = when (mode) {
-                    "keyboard" -> requestedKeyboard
-                    "mouse" -> requestedMouse
-                    else -> requestedKeyboard || requestedMouse
-                }
-                if (!matchesMode) {
-                    runCatching { proxy.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ) }
-                    return
-                }
-                val empty = if (requestedMouse) BtHidCodec.mouseReport() else BtHidCodec.keyboardReport()
-                runCatching { proxy.replyReport(device, type, id, empty) }
             }
 
             override fun onVirtualCableUnplug(device: BluetoothDevice?) {
@@ -451,7 +567,7 @@ private object BtHidRuntime {
         val confirmed = appLatch.await(5, TimeUnit.SECONDS)
         if (!confirmed || !appRegistered.get()) {
             runCatching { hid.getConnectedDevices().forEach { BtHidRegistry.onConnected(it) } }
-            BtHidRegistry.proxy = hid
+            BtHidRegistry.bindProxy(hid)
             BtHidRegistry.adapter = adapter
             BtHidRegistry.mode = mode
             BtHidRegistry.sdpName = sdpName
@@ -467,7 +583,7 @@ private object BtHidRuntime {
 
         // 确认成功：写入 registry（必修 4：本轮 adapter/proxy 进 registry）。
         runCatching { hid.getConnectedDevices().forEach { BtHidRegistry.onConnected(it) } }
-        BtHidRegistry.proxy = hid
+        BtHidRegistry.bindProxy(hid)
         BtHidRegistry.adapter = adapter
         BtHidRegistry.mode = mode
         BtHidRegistry.sdpName = sdpName
@@ -492,6 +608,8 @@ private object BtHidRuntime {
 
     /** R135：bt_hid_status——proxy/注册/连接全景，register PENDING 后的确认入口。 */
     private fun status(): String = buildJsonObject {
+        // 允许在 lifecycleLock 内调用：ensureSubmitted 只做短等待（最长 8s 等 onAppStatusChanged），
+        // 不会像旧 send 那样空等 20s proxy；status 需要它来推进 PENDING 惰性提交。
         ensureSubmitted()?.let { put("submitError", it) }
         val hid = BtHidRegistry.proxy as? BluetoothHidDevice
         put("proxyBound", hid != null)
@@ -512,7 +630,20 @@ private object BtHidRuntime {
 
     private fun unregister(): String {
         val hid = BtHidRegistry.proxy as? BluetoothHidDevice
-        if (hid == null) return "未注册：当前没有活动的蓝牙 HID 设备注册（无需注销）"
+        if (hid == null) {
+            // R152f（review 必修 1）：proxy 尚未绑定但后台绑定任务仍在进行时，不能报「无需注销」，
+            // 必须使该轮失效并唤醒等待者，返回 CANCELLED 语义。
+            val binding = pendingSubmit != null || bindingGen.get() == BtHidRegistry.generation
+            if (!binding) return "未注册：当前没有活动的蓝牙 HID 设备注册（无需注销）"
+            bumpGeneration()
+            resetState()
+            return buildJsonObject {
+                put("status", "CANCELLED")
+                put("action", "unregister")
+                put("unregisterAccepted", false)
+                put("note", "已取消进行中的蓝牙 HID 注册（proxy 尚未绑定，未调用 unregisterApp）；需要时重新 bt_hid_register")
+            }.toString()
+        }
         bumpGeneration()   // 先自增，使本轮迟到回调立即失效（必修 3）
         val ok = runCatching { hid.unregisterApp() }.getOrDefault(false)
         releaseHidProxy()
@@ -532,31 +663,37 @@ private object BtHidRuntime {
             return "ERROR: type 仅支持 key|key_down|key_up|text|mouse_move|mouse_click"
         }
         val target = args.strArg("target") ?: return "ERROR: 缺少 target"
+        // R152d：send 在 lifecycleLock 外执行（避免等待阻塞 status/unregister），因此并发
+        // register/unregister 可能在发送期间把本轮注册作废（代际自增 + proxy 易主）。
+        // 记录入口代际，发送前复核：变化即明确报错，绝不向已注销的 proxy 继续发报告。
+        val genAtStart = BtHidRegistry.generation
 
-        // R135：proxy 未绑定时惰性等待 20s（register PENDING 后台提交可能刚好完成）
-        ensureSubmitted()?.let { return "ERROR: HID 注册未完成：$it（bt_hid_status 查询状态）" }
-        val hid0 = BtHidRegistry.proxy as? BluetoothHidDevice
-            ?: run {
-                val deadline = System.currentTimeMillis() + 20_000
-                while (BtHidRegistry.proxy == null && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(500)
-                }
-                ensureSubmitted()
-                BtHidRegistry.proxy as? BluetoothHidDevice
-            }
+        // R135/R152d：惰性提交放短临界区；proxy 等待在锁外（awaitProxy 用 wait/notify），
+        // 否则 send 等待 20s 期间会阻塞 bt_hid_status / bt_hid_unregister。
+        synchronized(lifecycleLock) { ensureSubmitted() }
+            ?.let { return "ERROR: HID 注册未完成：$it（bt_hid_status 查询状态）" }
+        var hid0 = BtHidRegistry.proxy as? BluetoothHidDevice
+        if (hid0 == null && (pendingSubmit != null || bindingGen.get() == genAtStart)) {
+            // R152f（review 必修 1）：传入口代际 token，unregister/register 自增代际后立即结束等待。
+            BtHidRegistry.awaitProxy(20_000, genAtStart)
+            // R152e（review 必修 3）：等待醒来后的惰性提交错误必须如实上报（不再丢弃）。
+            synchronized(lifecycleLock) { ensureSubmitted() }
+                ?.let { return "ERROR: HID 注册未完成：$it（bt_hid_status 查询状态）" }
+            hid0 = BtHidRegistry.proxy as? BluetoothHidDevice
+        }
         val hid = hid0 ?: return "ERROR: 尚未注册蓝牙 HID 设备：先 bt_hid_register(name, mode)；若刚执行过 register 且返回 PENDING，用 bt_hid_status 查询结果"
         if (!BtHidRegistry.registered) {
             return "ERROR: HID 应用未注册完成（onAppStatusChanged 未确认），请重新 bt_hid_register"
         }
 
+        // R152e（review 必修 2）：send 只用局部连接快照解析目标，不回写全局 registry
+        // （旧 send 在并发 unregister/register 之后回写会把旧连接重新塞进全局表）。
         val connected = runCatching { hid.getConnectedDevices() }.getOrDefault(emptyList())
-        BtHidRegistry.clear()
-        connected.forEach { BtHidRegistry.onConnected(it) }
         if (connected.isEmpty()) {
             return "ERROR: 目标设备未连接（需先在系统蓝牙配对并连接本机 HID 服务；Android 作为 HID device 通常由目标设备发起连接，部分目标连接后需要在目标侧选「输入设备」用途）"
         }
         val hostList = connected.joinToString { d -> d.address + "(" + (d.name ?: "?") + ")" }
-        val device = BtHidRegistry.resolve(target)
+        val device = BtHidRegistry.resolveIn(connected, target)
             ?: return "ERROR: 未找到目标设备：$target（当前已连接 HID host：$hostList）"
         if (runCatching { hid.getConnectionState(device) }.getOrDefault(-1) != BluetoothProfile.STATE_CONNECTED) {
             return "ERROR: 目标设备 ${device.address} 的 HID 连接状态不是 STATE_CONNECTED；请在对端重新连接本机 HID 服务"
@@ -619,13 +756,41 @@ private object BtHidRuntime {
 
         var sent = 0
         var lastFailure = ""
-        for (report in reports) {
-            val ok = runCatching { hid.sendReport(device, reportId, report) }.getOrDefault(false)
-            if (!ok) {
-                lastFailure = "sendReport 被系统拒绝（连接可能已断开或 Report ID 与描述符不匹配）"
-                break
+        // R152d：text 模式逐条报告间留间隔（首条 0，其余 TEXT_REPORT_INTERVAL_MS），
+        // 防 iOS/旧 Windows 轮询式 HID host 在轮询周期内丢键/粘键；非 text 全 0 不 sleep。
+        val gaps = BtHidCodec.reportGapsMs(type, reports.size)
+        synchronized(sendLock) {
+            for ((index, report) in reports.withIndex()) {
+                val gap = gaps.getOrElse(index) { 0L }
+                // R152h（review 建议 3）：间隔 sleep 仍持 sendLock（保证多条报告连续发送），
+                // 但不持 lifecycleLock，因此不阻塞 register/unregister/status。
+                if (gap > 0) {
+                    try {
+                        Thread.sleep(gap)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                // R152e（review 必修 2）：代际/proxy 身份复核与实际 sendReport 放同一临界区——
+                // register/unregister/status 都要拿 lifecycleLock，无法插在复核与发送之间。
+                var stale = false
+                val ok = synchronized(lifecycleLock) {
+                    if (genAtStart != BtHidRegistry.generation || BtHidRegistry.proxy !== hid) {
+                        stale = true
+                        false
+                    } else {
+                        runCatching { hid.sendReport(device, reportId, report) }.getOrDefault(false)
+                    }
+                }
+                if (stale) {
+                    return "ERROR: HID 注册状态在发送期间已变更（并发 register/unregister），已停止发送（$sent/${reports.size} 条报告）"
+                }
+                if (!ok) {
+                    lastFailure = "sendReport 被系统拒绝（连接可能已断开或 Report ID 与描述符不匹配）"
+                    break
+                }
+                sent++
             }
-            sent++
         }
         if (lastFailure.isNotEmpty()) return "ERROR: $lastFailure（已成功发送 $sent/${reports.size} 条报告）"
 
