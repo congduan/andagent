@@ -1,9 +1,15 @@
 name: Emulator Screenshot
 
 # 免费云模拟器：GitHub 托管 runner 有 /dev/kvm，可启动真 AVD。
-# 用途：手动触发 → 构建 debug APK（x86_64，供模拟器安装）→ 启动模拟器 →
+# 手动触发，或 main 上的截图工作流/脚本变更时自动验收。
+# 用途： 构建 debug APK（x86_64，供模拟器安装）→ 启动模拟器 →
 # 安装并启动 MainActivity → 截图 + UI 树 + logcat → 上传 artifacts。
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/emulator-screenshot.yml'
+      - '.github/scripts/capture-emulator.sh'
   workflow_dispatch:
     inputs:
       api_level:
@@ -32,7 +38,7 @@ concurrency:
 
 jobs:
   screenshot:
-    name: Emulator screenshot (API ${{ inputs.api_level }})
+    name: Emulator screenshot (API ${{ inputs.api_level || '34' }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -70,37 +76,23 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Assemble debug APK (emulator ABI)
-        run: ./gradlew :app:assembleDebug -PandagentAbiFilter=${{ inputs.abi }} --no-daemon --stacktrace
+        env:
+          EMULATOR_ABI: ${{ inputs.abi || 'x86_64' }}
+        run: ./gradlew :app:assembleDebug "-PandagentAbiFilter=$EMULATOR_ABI" --no-daemon --stacktrace
 
       - name: Run emulator, install APK, capture screenshots
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          EXTRA_WAIT: ${{ inputs.extra_wait || '25' }}
         with:
-          api-level: ${{ inputs.api_level }}
+          api-level: ${{ inputs.api_level || '34' }}
           target: google_apis
-          arch: ${{ inputs.abi }}
+          arch: ${{ inputs.abi || 'x86_64' }}
           profile: pixel_6
           disable-animations: true
-          emulator-boot-timeout: ${{ inputs.boot_timeout }}
+          emulator-boot-timeout: ${{ inputs.boot_timeout || '600' }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: |
-            adb wait-for-device
-            mkdir -p artifacts/emulator
-            echo "release=$(adb shell getprop ro.build.version.release | tr -d '\r')" > artifacts/emulator/device-info.txt
-            echo "sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r')" >> artifacts/emulator/device-info.txt
-            echo "abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" >> artifacts/emulator/device-info.txt
-            adb shell wm size | tr -d '\r' >> artifacts/emulator/device-info.txt
-            adb shell wm density | tr -d '\r' >> artifacts/emulator/device-info.txt
-            APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
-            echo "Installing $APK"
-            adb install -r -t "$APK"
-            adb logcat -c
-            adb shell am start -W -n com.dc.andagent/.MainActivity > artifacts/emulator/am-start.txt 2>&1 || true
-            sleep ${{ inputs.extra_wait }}
-            adb exec-out screencap -p > artifacts/emulator/01-home.png
-            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-            adb pull /sdcard/ui.xml artifacts/emulator/ui.xml || true
-            adb shell dumpsys activity activities > artifacts/emulator/activities.txt 2>&1 || true
-            adb logcat -d > artifacts/emulator/logcat.txt 2>&1 || true
+          script: bash .github/scripts/capture-emulator.sh
 
       - name: Upload screenshots & logs
         if: always()
