@@ -121,9 +121,10 @@ private fun buildNfcReadJson(tag: Tag): JsonObject {
     }
 }
 
-private fun buildNfcRecordJson(record: NdefRecord): JsonObject = buildJsonObject {
+internal fun buildNfcRecordJson(record: NdefRecord): JsonObject = buildJsonObject {
     put("tnf", record.tnf.toInt()); put("typeHex", record.type.hex()); put("idHex", record.id.hex())
-    put("payloadHex", record.payload.hex()); put("size", record.payload.size)
+    if (record.tnf != NdefRecord.TNF_MIME_MEDIA) put("payloadHex", record.payload.hex())
+    put("size", record.payload.size)
     if (record.tnf == NdefRecord.TNF_WELL_KNOWN) when {
         record.type.contentEquals(NdefRecord.RTD_TEXT) && record.payload.isNotEmpty() -> {
             val n = record.payload[0].toInt() and 0x3f
@@ -143,9 +144,15 @@ private fun buildNfcRecordJson(record: NdefRecord): JsonObject = buildJsonObject
     }
     when (record.tnf) {
         NdefRecord.TNF_MIME_MEDIA -> {
+            val mimeType = String(record.type, Charsets.US_ASCII)
             put("kind", "mime")
-            put("mimeType", String(record.type, Charsets.US_ASCII))
+            put("mimeType", mimeType)
             put("payloadText", runCatching { String(record.payload, Charsets.UTF_8) }.getOrDefault("").take(500))
+            if (mimeType == TransferNfcCodec.MIME && record.payload.size > TransferNfcCodec.MAX_PAYLOAD_BYTES) {
+                put("payloadTruncated", true)
+            } else {
+                put("payloadHex", record.payload.hex())
+            }
         }
         NdefRecord.TNF_EXTERNAL_TYPE -> {
             put("kind", "external")

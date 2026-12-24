@@ -22,6 +22,9 @@ LONG_TASK_TOOLS.add("glyphix_install");
 LONG_TASK_TOOLS.add("watchface_push");
 // R81a: 大文件互传默认 65s 超时不足（等待确认 + 流式上传最长 600s）。
 LONG_TASK_TOOLS.add("transfer_send");
+// R81b-②: transfer_nfc_write/read 需等待用户贴卡（最长 60s），贴近默认 65s 预算。
+LONG_TASK_TOOLS.add("transfer_nfc_write");
+LONG_TASK_TOOLS.add("transfer_nfc_read");
 LONG_TASK_TOOLS.add("llama_model_download");
 LONG_TASK_TOOLS.add("llama_load");
 LONG_TASK_TOOLS.add("llama_generate");

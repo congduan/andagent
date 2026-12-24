@@ -318,6 +318,59 @@ class NfcPromptTest {
         assertFalse(describeNfcPayload(ndef, cached = false)!!.contains(CACHED_TAP_HINT))
     }
 
+    /* ---------------- R81b-②: 互传配对 MIME 标签提示词 ---------------- */
+
+    @Test
+    fun transferMimeTagCachedDirectsToTransferNfcRead() {
+        val payload = NfcTagPayload(
+            idHex = "04:A3",
+            techs = listOf("NfcA", "Ndef"),
+            records = listOf(
+                NfcRecordData(
+                    NfcRecordKind.OTHER,
+                    typeHex = "6170706C69636174696F6E2F766E642E616E646167656E742E7472616E736665722B6A736F6E",
+                    payloadSize = 120,
+                    mimeType = TransferNfcCodec.MIME,
+                ),
+            ),
+        )
+        val prompt = describeNfcPayload(payload, cached = true)!!
+        assertTrue(prompt.contains("transfer_nfc_read"))
+        assertTrue(prompt.contains("不要用 nfc_read"))
+        assertTrue(prompt.contains(CACHED_TAP_HINT))
+        assertTrue(prompt.contains("未认证数据"))
+    }
+
+    @Test
+    fun transferMimeTagNotCachedOmitsCachedHint() {
+        val payload = NfcTagPayload(
+            idHex = "04:A3",
+            techs = listOf("NfcA", "Ndef"),
+            records = listOf(
+                NfcRecordData(NfcRecordKind.OTHER, payloadSize = 120, mimeType = TransferNfcCodec.MIME),
+            ),
+        )
+        val prompt = describeNfcPayload(payload, cached = false)!!
+        assertFalse(prompt.contains(CACHED_TAP_HINT))
+        assertFalse(prompt.contains("已缓存"))
+        assertTrue(prompt.contains("transfer_nfc_read"))
+    }
+
+    @Test
+    fun nonTransferMimeStillUsesGenericPrompt() {
+        val payload = NfcTagPayload(
+            idHex = "04:A3",
+            techs = listOf("NfcA", "Ndef"),
+            records = listOf(
+                NfcRecordData(NfcRecordKind.OTHER, typeHex = "74657874", payloadSize = 5, mimeType = "text/plain"),
+            ),
+        )
+        assertEquals(
+            "NFC 标签已贴上：检测到 NDEF 记录（type 字节=74657874，payload 5B）。请用 nfc_read 读取完整数据并分析这条标签的用途与内容结构$CACHED_TAP_HINT。",
+            describeNfcPayload(payload),
+        )
+    }
+
     @Test
     fun cachedTapStillCarriesHintWhenCached() {
         // cached=true（占位/复用成功）→ 带 CACHED_TAP_HINT 的 R145c 文案不变。

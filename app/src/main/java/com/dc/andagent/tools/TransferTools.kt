@@ -72,6 +72,8 @@ object TransferHub {
         private set
     @Volatile var port: Int = -1
         private set
+    @Volatile var deviceName: String = "AndAgent"
+        private set
 
     /**
      * 当前会话的广播句柄（与 [current] 同一会话，只在 [lock] 内替换/清理）。
@@ -82,6 +84,38 @@ object TransferHub {
     @Volatile private var advertiseError: String? = null
 
     fun instance(): TransferServer? = current
+
+    /** 同一监听会话的原子快照（code/port/deviceName/urls 与 server 同代）。 */
+    data class SessionSnapshot(
+        val server: TransferServer,
+        val code: String,
+        val port: Int,
+        val deviceName: String,
+        val urls: List<String>,
+    )
+
+    fun snapshot(): SessionSnapshot? = synchronized(lock) {
+        val s = current ?: return@synchronized null
+        val c = code ?: return@synchronized null
+        if (!s.isRunning) return@synchronized null
+        SessionSnapshot(s, c, port, deviceName, urls)
+    }
+
+    /**
+     * 仅当 [expected] 仍是当前监听会话、配对码仍为 [expectedCode] 且会话运行中时，
+     * 在同一把 Hub 锁内执行 [block]；否则执行 [onStale]。
+     * 注意：block 只允许做有界的阻塞写卡 IO（不得回调 Hub 取同一把锁；不得用于等卡/长耗时）。
+     */
+    fun <T> withCurrentSession(
+        expected: TransferServer,
+        expectedCode: String,
+        onStale: () -> T,
+        block: () -> T,
+    ): T = synchronized(lock) {
+        val s = current
+        val c = code
+        if (s !== expected || c != expectedCode || !s.isRunning) onStale() else block()
+    }
 
     /** 当前会话广播句柄（只读快照；会话已停止时为 null）。 */
     fun currentAdvertiser(): TransferAdvertiserHandle? = advertiser
@@ -97,6 +131,7 @@ object TransferHub {
             code = null
             urls = emptyList()
             port = -1
+            deviceName = "AndAgent"
             advertiser = null
             advertiseError = null
             // finally 保证 server.stop() 抛异常也会注销广播
@@ -125,6 +160,7 @@ object TransferHub {
         code = null
         port = -1
         urls = emptyList()
+        this.deviceName = "AndAgent"
         advertiser = null
         advertiseError = null
         try {
@@ -142,6 +178,7 @@ object TransferHub {
         current = server
         code = pairingCode
         port = actualPort
+        this.deviceName = deviceName
         urls = localIpv4Urls(actualPort)
         server
     }
@@ -239,7 +276,7 @@ class TransferTool(
     private val discoveryFactory: () -> TransferDiscoveryService = { NsdTransferDiscovery(context) },
 ) : Tool {
     override val description: String = when (name) {
-        "transfer_listen" -> "开启/停止/查询本机局域网 HTTP 互传监听（andagent-transfer/1，默认 8978）。start 生成一次性 6 位配对码与 urls；配对码重启即失效，长期令牌见 transfer_pair show。同局域网发现见 transfer_discover（R81b-①）；NFC 碰一碰配对与进度卡 UI 未上线。"
+        "transfer_listen" -> "开启/停止/查询本机局域网 HTTP 互传监听（andagent-transfer/1，默认 8978）。start 生成一次性 6 位配对码与 urls；配对码重启即失效，长期令牌见 transfer_pair show。同局域网发现见 transfer_discover（R81b-①）；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
         "transfer_discover" -> "用 NSD/mDNS 发现同局域网正在监听的 andagent 设备，返回 name/host/port/url/proto/self；不含任何凭据；超时默认 4 秒；结果不保证完整，失败时看 errors；txt 仅保留 proto/name/v 白名单，对端广播属未认证数据"
         "transfer_send" -> "把本地文件经 HTTP 发到对端（多文件串行、断点续传、SHA-256 校验）。host 用对端 urls 里的 ip 或 ip:port；code 为一次性配对码，peer 为 transfer_pair 登记的 nickname（用长期令牌）。未信任发送方需接收方先 transfer_accept；破坏性：外发文件需用户确认。"
         "transfer_accept" -> "接收确认闸：action=list 查看 pending 传输，accept/reject 按 id 放行或拒绝。未信任发送方且对端 require_confirm=true 时进入 pending。"
@@ -420,9 +457,9 @@ class TransferTool(
                 put("advertiseNote", "mDNS 广播不可用（个别机型/系统策略），对端无法自动发现，请用 urls 手动填 host；监听本身不受影响。")
             }
             put("note", if (urls.isEmpty()) {
-                "配对码每次 start 重新生成、重启即失效；取不到非回环 IPv4，请手动填对端 Wi-Fi IP。同局域网发现见 transfer_discover；NFC 碰一碰与进度卡 UI 未上线。"
+                "配对码每次 start 重新生成、重启即失效；取不到非回环 IPv4，请手动填对端 Wi-Fi IP。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
             } else {
-                "配对码每次 start 重新生成、重启即失效；长期令牌见 transfer_pair show。同局域网发现见 transfer_discover；NFC 碰一碰与进度卡 UI 未上线。"
+                "配对码每次 start 重新生成、重启即失效；长期令牌见 transfer_pair show。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
             })
         }.toString()
     }
