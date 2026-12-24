@@ -44,6 +44,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { UserMessageActions } from "./UserMessageActions";
 import { Icon } from "./icons";
 import { SshTransferHost } from "./SshTransferCard";
+import { TransferHost } from "./TransferCard";
 import { SettingsHead } from "./SettingsHead";
 import { Drawer } from "./Drawer";
 import { appConfirm, appPrompt, ConfirmDialog, PromptDialog } from "./ConfirmDialog";
@@ -1275,6 +1276,7 @@ export default function App() {
           </ThreadPrimitive.Root>
 
           <SshTransferHost />
+          <TransferHost />
           <Composer
             hasKey={isModelConfigured(settings)}
             vision={visionCapable(settings.model, settings.visionMode)}

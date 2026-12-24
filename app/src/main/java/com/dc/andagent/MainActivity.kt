@@ -225,6 +225,8 @@ import com.dc.andagent.tools.DiscoveryTool
 import com.dc.andagent.tools.DISCOVERY_TOOLS
 import com.dc.andagent.tools.TRANSFER_TOOLS
 import com.dc.andagent.tools.TransferTool
+import com.dc.andagent.tools.TransferEventSink
+import com.dc.andagent.tools.TransferProgressEvent
 import com.dc.andagent.tools.TRANSFER_NFC_TOOLS
 import com.dc.andagent.tools.TransferNfcTool
 import com.dc.andagent.tools.SessionNfcOfferIo
@@ -298,6 +300,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var assetLoader: WebViewAssetLoader
     private lateinit var localMedia: LocalMediaHandler
     private lateinit var bridge: AgentBridge
+    /** R81b-③: 接收侧事件监听引用，onDestroy 时按引用相等摘除。 */
+    private val transferEventListener: (TransferProgressEvent) -> Unit = { event ->
+        if (::bridge.isInitialized) bridge.emitTransferEvent(event)
+    }
     private lateinit var skillRegistry: com.dc.andagent.tools.SkillRegistry
     private lateinit var mcpRegistry: com.dc.andagent.tools.McpRegistry
     private lateinit var selfExtManager: com.dc.andagent.tools.SelfExtManager
@@ -733,8 +739,12 @@ class MainActivity : ComponentActivity() {
         tools.putAll(MIIO_TOOLS.associateWith { MiioTool(appContext, it) })
         // R121: 语义化局域网发现（SSDP/UPnP + mDNS/DNS-SD）：电视/音箱/打印机/HA 识别 + UPnP 描述文档。
         tools.putAll(DISCOVERY_TOOLS.associateWith { DiscoveryTool(it, appContext) })
-        // R81a: 双机极速互传 HTTP 核心 + 5 工具（R81b 的 discover/NFC/进度卡 UI 未上线）。
-        tools.putAll(TRANSFER_TOOLS.associateWith { TransferTool(appContext, liveKv, it) })
+        // R81a: 双机极速互传 HTTP 核心 + 5 工具（R81b 的 discover/NFC/进度卡 UI 已上线）。
+        tools.putAll(TRANSFER_TOOLS.associateWith {
+            TransferTool(appContext, liveKv, it, onEvent = { event ->
+                if (::bridge.isInitialized) bridge.emitTransferEvent(event)
+            })
+        })
         tools.putAll(TRANSFER_NFC_TOOLS.associateWith { TransferNfcTool(appContext, liveKv, SessionNfcOfferIo(nfcSession), it) })
         // R122: Wi-Fi 三件套（DPP 免密入网 / Wi-Fi Direct 无路由器 P2P / RTT 测距）。
         tools.putAll(WIFI_EXT_TOOLS.associateWith { name ->
@@ -902,6 +912,9 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+
+        // R81b-③: 接收侧事件走 TransferServer 默认 onEvent（Sink），桥建好后挂上监听。
+        TransferEventSink.attach(transferEventListener)
 
         localMedia = LocalMediaHandler(this)
         assetLoader = WebViewAssetLoader.Builder()
@@ -1608,6 +1621,7 @@ class MainActivity : ComponentActivity() {
             embeddedHeader = null
         }
         if (::nfcSession.isInitialized) nfcSession.close()
+        TransferEventSink.detach(transferEventListener)
         bridge.shutdown()
         if (::liveLoopRunner.isInitialized) liveLoopRunner.shutdown()
         if (::liveQuickJsEngine.isInitialized) liveQuickJsEngine.shutdown()

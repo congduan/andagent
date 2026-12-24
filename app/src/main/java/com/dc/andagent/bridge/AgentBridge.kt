@@ -17,6 +17,8 @@ import com.dc.andagent.tools.JsonFixer
 import com.dc.andagent.tools.strArg
 import com.dc.andagent.tools.SshTransferCancel
 import com.dc.andagent.tools.SshTransferEvent
+import com.dc.andagent.tools.TransferHub
+import com.dc.andagent.tools.TransferProgressEvent
 import com.dc.andagent.tools.SshSessionPool
 import com.dc.andagent.tools.AdbSessionHub
 import com.dc.andagent.tools.SafTreeStore
@@ -180,6 +182,49 @@ class AgentBridge(
                 event.savedPath?.let { put("savedPath", it) }
             }
         })
+    }
+
+    /** R81b-③: 双机互传进度/待确认事件（与 SSH 传输事件同构，字段按需携带）。 */
+    fun emitTransferEvent(event: TransferProgressEvent) {
+        emit(buildJsonObject {
+            put("type", event.type); put("key", event.key); put("name", event.name)
+            put("direction", event.direction); put("percent", event.percent)
+            put("bytes", event.bytes); put("total", event.total)
+            event.ok?.let { put("ok", it) }
+            event.savedPath?.let { put("savedPath", it) }
+            event.from?.let { put("from", it) }
+            event.reason?.let { put("reason", it) }
+            if (event.session.isNotEmpty()) put("session", event.session)
+        })
+    }
+
+    /**
+     * R81b-③: 用户在对话流待确认卡片上的显式点按，等价于 transfer_accept(action=accept|reject)。
+     * 只对当前监听会话里已存在的 pending 传输生效，不新增任何免确认通道。
+     * session 为随机不透明会话标签（16 位小写 hex），校验待确认操作归属当前监听会话。
+     */
+    @JavascriptInterface
+    fun resolveTransferPending(id: String, accept: Boolean, session: String): String {
+        if (id.isBlank() || id.length > 128 || id.any { it.isWhitespace() || it.isISOControl() }) {
+            return buildJsonObject { put("ok", false); put("reason", "bad_request") }.toString()
+        }
+        if (!Regex("^[0-9a-f]{16}$").matches(session)) {
+            return buildJsonObject { put("ok", false); put("reason", "bad_request") }.toString()
+        }
+        return runCatching {
+            val server = TransferHub.instance()
+            if (server == null) {
+                buildJsonObject { put("ok", false); put("reason", "no_session") }.toString()
+            } else {
+                when (server.resolvePendingForSession(id, session, accept)) {
+                    "ok" -> buildJsonObject { put("ok", true) }.toString()
+                    "stale" -> buildJsonObject { put("ok", false); put("reason", "stale") }.toString()
+                    else -> buildJsonObject { put("ok", false); put("reason", "unknown_id") }.toString()
+                }
+            }
+        }.getOrElse {
+            buildJsonObject { put("ok", false); put("reason", "failed") }.toString()
+        }
     }
 
     @JavascriptInterface

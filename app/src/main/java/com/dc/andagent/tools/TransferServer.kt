@@ -38,12 +38,19 @@ class TransferServer(
     private val onHistory: (TransferHistoryRecord) -> Unit = {},
     /** 可注入的可用空间读数（测试用）；生产默认读取 [dir.usableSpace]。 */
     private val usableSpace: () -> Long = { dir.usableSpace },
+    /** R81b-③: 进度/待确认事件出口；默认走进程级 [TransferEventSink]。 */
+    private val onEvent: (TransferProgressEvent) -> Unit = { TransferEventSink.emit(it) },
+    /** 仅测试用：stop() 释放 lifecycleLock 后、等待/清理前调用一次，用于构造并发重启场景。 */
+    private val stopBarrier: (() -> Unit)? = null,
 ) : AutoCloseable {
     @Volatile var deviceName: String = "AndAgent"
     @Volatile var requireConfirm: Boolean = true
     @Volatile var maxFileBytes: Long = TransferCodec.DEFAULT_MAX_FILE_BYTES
     @Volatile var selfToken: String? = null
     @Volatile var pairingCode: String = ""
+    /** R81b-③: 每次 start() 生成的随机不透明会话标签（16 位小写 hex），不参与任何凭据语义。 */
+    @Volatile var sessionTag: String = ""
+        private set
 
     /** R81a 收口轮必修②: 可注入的绝对期限（测试用短期限），默认取协议常量。 */
     internal var headerDeadlineMs: Long = TransferCodec.HEADER_DEADLINE_MS
@@ -72,8 +79,16 @@ class TransferServer(
      * Lock order: lockFor(id) -> stateLock -> commitLock (never acquire in reverse).
      */
     private val idLockStripes = Array(ID_LOCK_STRIPES) { Any() }
+    private val receiveThrottle = TransferProgressThrottle()
     private var pool: ThreadPoolExecutor? = null
     private var acceptThread: Thread? = null
+
+    /** 事件通道故障不得影响传输正确性；入队非阻塞，可在持锁路径调用。 */
+    @Volatile private var events = TransferEventDispatcher(onEvent)
+
+    private fun emitEvent(event: TransferProgressEvent) {
+        events.submit(event)
+    }
 
     private data class TransferState(
         val id: String,
@@ -87,6 +102,8 @@ class TransferServer(
         /** R81a 三轮必修项④: 创建者来源 IP 与认证类别，状态只绑定同一主体。 */
         val ownerIp: String = from,
         val trusted: Boolean = false,
+        /** R81b-③: 状态归属的会话标签，resolvePendingForSession 在同一 stateLock 内校验。 */
+        val session: String,
     )
 
     private data class AuthFailure(var count: Int = 0, var lockedUntil: Long = 0L)
@@ -140,6 +157,16 @@ class TransferServer(
             check(!isRunning) { "监听已启动" }
             stopped = false
             generation = TransferCodec.hex(SecureRandom().generateSeed(8))
+            // 独立随机会话标签，不复用 generation，避免暴露 .part 目录命名。
+            sessionTag = TransferCodec.hex(SecureRandom().generateSeed(8))
+            events = TransferEventDispatcher(onEvent)
+            // 新会话从干净状态开始：即使旧 stop() 因代际变化跳过清理，也不复用旧会话状态。
+            synchronized(stateLock) {
+                states.clear()
+                pendingByKey.clear()
+                rejectedKeys.clear()
+            }
+            synchronized(authLock) { authFailures.clear() }
             val partsDir = partsDir(generation)
             if (!partsDir.exists() && !partsDir.mkdirs()) {
                 throw IOException("无法创建临时目录：${partsDir.absolutePath}")
@@ -174,9 +201,13 @@ class TransferServer(
     fun stop() {
         val workers: ThreadPoolExecutor?
         val acceptor: Thread?
+        val myGen: String
+        val dispatcher: TransferEventDispatcher
         synchronized(lifecycleLock) {
             if (stopped) return
             stopped = true
+            myGen = generation
+            dispatcher = events
             runCatching { serverSocket?.close() }
             serverSocket = null
             // R81a review 必修②: close all accepted sockets so blocked reads wake up and
@@ -190,18 +221,30 @@ class TransferServer(
             acceptThread = null
             acceptor?.interrupt()
         }
+        runCatching { stopBarrier?.invoke() }
+        // R81b-③: bounded join on acceptor so the listening fd is deterministically closed
+        // before stop() returns (NioSocketImpl close is async: accept() wakes and closes fd
+        // after interrupt), preventing EADDRINUSE on immediate restart / post-stop connect.
+        runCatching { acceptor?.join(1000) }
         // R81a review 必修②: await outside lifecycleLock (short timeout, no lock inversion).
         workers?.awaitTermination(2, TimeUnit.SECONDS)
         synchronized(stateLock) {
-            // .part files are intentionally retained for resume; in-memory state is cleared.
-            states.clear()
-            pendingByKey.clear()
-            rejectedKeys.clear()
-            // Rejection/confirmation records are session-only: after restart the receiver
-            // must re-confirm (safety boundary), while .part bytes remain resumable.
-            // Stripe locks are stateless and never cleared/recreated.
+            // 仅清理本代际状态；期间若已 start() 新会话，绝不误清或清掉新会话状态。
+            if (generation == myGen) {
+                // .part files are intentionally retained for resume; in-memory state is cleared.
+                states.clear()
+                pendingByKey.clear()
+                rejectedKeys.clear()
+                // Rejection/confirmation records are session-only: after restart the receiver
+                // must re-confirm (safety boundary), while .part bytes remain resumable.
+                // Stripe locks are stateless and never cleared/recreated.
+            }
         }
-        synchronized(authLock) { authFailures.clear() }
+        synchronized(authLock) {
+            if (generation == myGen) authFailures.clear()
+        }
+        // 只关闭捕获到的旧 dispatcher，绝不关闭新会话已替换的 events。
+        dispatcher.close()
     }
 
     /** Pending transfers waiting for receiver confirmation. */
@@ -211,20 +254,67 @@ class TransferServer(
         }
     }
 
-    fun accept(id: String): Boolean = synchronized(stateLock) {
-        val state = states[id] ?: return@synchronized false
-        if (state.status != "pending") return@synchronized false
-        state.status = "ready"
-        true
+    /** 仅在持 stateLock 时调用：pending -> ready 并同临界区入队事件。 */
+    private fun acceptLocked(id: String): Boolean {
+        val st = states[id] ?: return false
+        if (st.status != "pending") return false
+        st.status = "ready"
+        receiveThrottle.clear(id)
+        emitEvent(
+            TransferProgressEvent(
+                type = "transfer.progress",
+                key = id,
+                name = st.key.name,
+                direction = "receive",
+                percent = percentOf(st.resumeOffset, st.size),
+                bytes = st.resumeOffset,
+                total = st.size,
+                from = st.ownerIp,
+                session = st.session,
+            ),
+        )
+        return true
     }
 
-    fun reject(id: String): Boolean = synchronized(stateLock) {
-        val state = states[id] ?: return@synchronized false
-        if (state.status != "pending") return@synchronized false
-        state.status = "rejected"
-        rejectedKeys[state.key] = clock()
-        true
+    /** 仅在持 stateLock 时调用：pending -> rejected 并同临界区入队事件。 */
+    private fun rejectLocked(id: String): Boolean {
+        val st = states[id] ?: return false
+        if (st.status != "pending") return false
+        st.status = "rejected"
+        rejectedKeys[st.key] = clock()
+        receiveThrottle.clear(id)
+        emitEvent(
+            TransferProgressEvent(
+                type = "transfer.done",
+                key = id,
+                name = st.key.name,
+                direction = "receive",
+                percent = percentOf(st.resumeOffset, st.size),
+                bytes = st.resumeOffset,
+                total = st.size,
+                ok = false,
+                from = st.ownerIp,
+                reason = "rejected",
+                session = st.session,
+            ),
+        )
+        return true
     }
+
+    fun accept(id: String): Boolean = synchronized(stateLock) { acceptLocked(id) }
+
+    fun reject(id: String): Boolean = synchronized(stateLock) { rejectLocked(id) }
+
+    /** R81b-③: 按会话标签校验的待确认操作；返回 "ok" | "stale" | "unknown_id"。 */
+    fun resolvePendingForSession(id: String, session: String, accept: Boolean): String =
+        synchronized(stateLock) {
+            val tag = sessionTag
+            if (tag.isEmpty() || session != tag) return@synchronized "stale"
+            val st = states[id] ?: return@synchronized "unknown_id"
+            if (st.session != session) return@synchronized "stale"
+            val ok = if (accept) acceptLocked(id) else rejectLocked(id)
+            if (ok) "ok" else "unknown_id"
+        }
 
     private fun acceptLoop(socket: ServerSocket) {
         while (!stopped) {
@@ -523,14 +613,43 @@ class TransferServer(
         return usableSpace() >= need + inflight + TransferCodec.RESERVE_SPACE_BYTES
     }
 
-    private fun clearPartAndState(id: String, gen: String, state: TransferState) {
+    private fun clearPartAndState(
+        id: String,
+        gen: String,
+        state: TransferState,
+        terminalEvent: TransferProgressEvent? = null,
+    ) {
         if (isCurrentGen(gen)) runCatching { partFile(id, gen).delete() }
         synchronized(stateLock) {
-            if (states[id] === state) {
+            if (states[id] === state && state.session == sessionTag) {
+                // 入队与状态删除同临界区，保证事件顺序与状态迁移一致。
+                if (terminalEvent != null) emitEvent(terminalEvent)
                 states.remove(id)
                 pendingByKey.remove(state.key)
             }
         }
+    }
+
+    /** 仅在持 stateLock 时调用：按当前状态只对 pending/ready 入队事件。 */
+    private fun enqueuePrepareEvent(state: TransferState, resumeOffset: Long) {
+        val type = when (state.status) {
+            "pending" -> "transfer.pending"
+            "ready" -> "transfer.progress"
+            else -> return
+        }
+        emitEvent(
+            TransferProgressEvent(
+                type = type,
+                key = state.id,
+                name = state.key.name,
+                direction = "receive",
+                percent = percentOf(resumeOffset, state.size),
+                bytes = resumeOffset,
+                total = state.size,
+                from = state.ownerIp,
+                session = state.session,
+            ),
+        )
     }
 
     private fun handlePrepare(socket: Socket, req: Request, trusted: Boolean, ip: String, gen: String) {
@@ -599,8 +718,12 @@ class TransferServer(
                                 partLen = 0L
                             }
                             val need = (existing.size - partLen).coerceAtLeast(0L)
-                            if (!canReserveSpace(need, existing.id, gen)) PrepareOutcome.NoSpace
-                            else PrepareOutcome.Ok(existing.id, existing.status, partLen)
+                            if (!canReserveSpace(need, existing.id, gen)) {
+                                PrepareOutcome.NoSpace
+                            } else {
+                                enqueuePrepareEvent(existing, partLen)
+                                PrepareOutcome.Ok(existing.id, existing.status, partLen)
+                            }
                         }
                     } else {
                         val needsConfirm = !trusted && requireConfirm
@@ -633,11 +756,13 @@ class TransferServer(
                                     PrepareOutcome.NoSpace
                                 } else {
                                     val status = if (needsConfirm) "pending" else "ready"
-                                    states[id] = TransferState(
+                                    val newState = TransferState(
                                         id, key, size, sha, ip, now, status, resumeOffset,
-                                        ownerIp = ip, trusted = trusted,
+                                        ownerIp = ip, trusted = trusted, session = sessionTag,
                                     )
+                                    states[id] = newState
                                     pendingByKey[key] = id
+                                    enqueuePrepareEvent(newState, resumeOffset)
                                     PrepareOutcome.Ok(id, status, resumeOffset)
                                 }
                             }
@@ -797,6 +922,24 @@ class TransferServer(
                         if (n <= 0) break
                         out.write(buffer, 0, n)
                         remaining -= n
+                        // R81b-③: current 是本段起点字节数，len - remaining 为本段已写字节数。
+                        val bytes = current + (len - remaining)
+                        val percent = percentOf(bytes, state.size)
+                        if (isCurrentGen(gen) && receiveThrottle.allow(id, percent, clock())) {
+                            emitEvent(
+                                TransferProgressEvent(
+                                    type = "transfer.progress",
+                                    key = id,
+                                    name = state.key.name,
+                                    direction = "receive",
+                                    percent = percent,
+                                    bytes = bytes,
+                                    total = state.size,
+                                    from = state.from,
+                                    session = state.session,
+                                ),
+                            )
+                        }
                     }
                     out.flush()
                 }
@@ -808,7 +951,24 @@ class TransferServer(
                 return@synchronized
             }
             if (noSpace) {
-                clearPartAndState(id, gen, state)
+                val bytes = current + (len - remaining)
+                clearPartAndState(
+                    id, gen, state,
+                    TransferProgressEvent(
+                        type = "transfer.done",
+                        key = id,
+                        name = state.key.name,
+                        direction = "receive",
+                        percent = percentOf(bytes, state.size),
+                        bytes = bytes,
+                        total = state.size,
+                        ok = false,
+                        from = state.from,
+                        reason = "no_space",
+                        session = state.session,
+                    ),
+                )
+                receiveThrottle.clear(id)
                 respondError(socket, 507, "no_space")
                 return@synchronized
             }
@@ -872,14 +1032,46 @@ class TransferServer(
             // R81a review 必修⑥: any length mismatch (short or long) deletes the corrupt
             // part, clears the state and writes no history.
             if (!partIsValid || actual != state.size) {
-                clearPartAndState(id, gen, state)
+                clearPartAndState(
+                    id, gen, state,
+                    TransferProgressEvent(
+                        type = "transfer.done",
+                        key = id,
+                        name = state.key.name,
+                        direction = "receive",
+                        percent = percentOf(actual, state.size),
+                        bytes = actual,
+                        total = state.size,
+                        ok = false,
+                        from = state.from,
+                        reason = "size_mismatch",
+                        session = state.session,
+                    ),
+                )
+                receiveThrottle.clear(id)
                 respondError(socket, 422, "size_mismatch", mapOf("expected" to state.size, "actual" to actual))
                 return@synchronized
             }
             val expectedSha = state.sha256
             val actualSha = sha256OfFile(part)
             if (expectedSha != null && !TransferCodec.constantTimeEquals(expectedSha, actualSha)) {
-                clearPartAndState(id, gen, state)
+                clearPartAndState(
+                    id, gen, state,
+                    TransferProgressEvent(
+                        type = "transfer.done",
+                        key = id,
+                        name = state.key.name,
+                        direction = "receive",
+                        percent = percentOf(actual, state.size),
+                        bytes = actual,
+                        total = state.size,
+                        ok = false,
+                        from = state.from,
+                        reason = "sha256_mismatch",
+                        session = state.session,
+                    ),
+                )
+                receiveThrottle.clear(id)
                 respondError(socket, 422, "sha256_mismatch", mapOf("expected" to expectedSha, "actual" to actualSha))
                 return@synchronized
             }
@@ -921,6 +1113,22 @@ class TransferServer(
                     // Keep a small trail of completed ids so /v1/status can report "done",
                     // bounded by MAX_STATES (no 128 hardcode).
                     states[id] = state.copy(status = "done")
+                    // R81b-③: 终态入队与状态迁移同临界区，保证 done 是该 key 最后一条事件。
+                    emitEvent(
+                        TransferProgressEvent(
+                            type = "transfer.done",
+                            key = id,
+                            name = finalFile.name,
+                            direction = "receive",
+                            percent = 100,
+                            bytes = actual,
+                            total = state.size,
+                            ok = true,
+                            savedPath = finalFile.absolutePath,
+                            from = state.from,
+                            session = state.session,
+                        ),
+                    )
                     while (states.size > TransferCodec.MAX_STATES) {
                         val oldestDone = states.entries.firstOrNull { it.value.status == "done" } ?: break
                         states.remove(oldestDone.key)
@@ -946,6 +1154,7 @@ class TransferServer(
                     ),
                 )
             }
+            receiveThrottle.clear(id)
             respond(socket, 200, buildJsonObject {
                 put("ok", true)
                 put("bytes", actual)

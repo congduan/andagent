@@ -35,6 +35,8 @@ const zh = {
   cameraErrIncomplete: "返回结果里没有快门数，可能是该机型不支持",
   resourceSsh: "SSH 会话", resourceAdb: "ADB 目标", resourceSaf: "OTG 授权树", resourceEmbedded: "WebView 悬浮层", resourceTransfer: "SSH 传输", resourceScrcpy: "投屏服务", resourceCron: "定时任务",
   sshTransferCancel: "取消传输", sshTransferCancelling: "正在取消…", sshTransferFailed: "传输未完成", sshTransferCopyPath: "复制路径",
+  transferAccept: "接受", transferReject: "拒绝", transferResolving: "处理中…", transferPendingFrom: "来自 {from}",
+  transferPendingFailed: "操作失败，可在对话里用 transfer_accept 重试", transferRejected: "已拒绝", transferFailed: "传输未完成", transferCopyPath: "复制路径",
   attachImage: "添加图片", attachFromGallery: "从相册选择", attachCamera: "拍照", removeImage: "移除图片",
   imageLimit: "最多 {count} 张图片", imageOnlyInApp: "添加图片仅在 App 内可用",
   visionHint: "当前模型可能不支持看图，图片可能被忽略或报错；换用视觉模型（如 GLM-4V、GPT-4o、Qwen-VL）更稳。",
@@ -516,6 +518,8 @@ const zh = {
 type Key = keyof typeof zh;
 const en: Record<Key, string> = {
   sshTransferCancel: "Cancel transfer", sshTransferCancelling: "Cancelling…", sshTransferFailed: "Transfer not completed", sshTransferCopyPath: "Copy path",
+  transferAccept: "Accept", transferReject: "Reject", transferResolving: "Working…", transferPendingFrom: "From {from}",
+  transferPendingFailed: "Failed — retry with transfer_accept in chat", transferRejected: "Rejected", transferFailed: "Transfer not completed", transferCopyPath: "Copy path",
   connectModel: "Connect a model", modelLater: "Later",
   modelSetupHeading: "Connect your first model", modelSetupNote: "AndAgent uses the provider you choose. The main model needs tool calling. Your API key stays on this device; chats go directly to the entered endpoint. Testing sends a short request and may incur a small charge.",
   modelProvider: "Model provider", modelCustom: "Custom · OpenAI compatible", modelCustomHint: "Any OpenAI-compatible endpoint", modelOptionalKey: "API Key (optional)",

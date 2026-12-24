@@ -1246,6 +1246,38 @@ button:disabled {
 .ssh-transfer-host button { color: var(--accent); border: 0; background: none; cursor: pointer; padding: 2px 4px; }
 .ssh-transfer-host button:disabled { opacity: .5; cursor: default; }
 
+/* R81b-③: 双机互传进度/待确认卡片（结构对齐 SSH 传输卡） */
+.transfer-host { display: grid; gap: 8px; padding: 8px 16px; max-height: 42vh; overflow-y: auto; }
+.transfer-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px #0002; }
+.transfer-heading, .transfer-detail, .transfer-path { display: flex; align-items: center; gap: 8px; }
+.transfer-heading strong, .transfer-path span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-heading b { font-variant-numeric: tabular-nums; }
+.transfer-track { height: 7px; margin: 10px 0 7px; border-radius: 9px; overflow: hidden; background: var(--surface-2, #7773); }
+.transfer-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 180ms ease; }
+.transfer-card.failed .transfer-track span { background: #e35b69; }
+.transfer-card.pending .transfer-track span { width: 0; }
+.transfer-detail { font-size: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
+.transfer-detail button { margin-left: auto; }
+.transfer-path { margin-top: 8px; font-size: 12px; }
+.transfer-host button { color: var(--accent); border: 0; background: none; cursor: pointer; padding: 2px 4px; }
+.transfer-host button:disabled { opacity: .5; cursor: default; }
+.transfer-actions { display: flex; gap: 8px; margin-top: 8px; }
+.transfer-actions button { margin-left: 0; }
+.transfer-failed-label { color: var(--danger); font-weight: 600; }
+.transfer-dismiss {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+}
+.transfer-dismiss:active { transform: scale(0.94); }
+
 /* 参考 Codex / Claude 的对话流：工具调用默认是一条轻量行（无边框卡片），
    只有点开时才变成带底色的详情面板；不再在运行中自动展开占屏。 */
 .tool-card {

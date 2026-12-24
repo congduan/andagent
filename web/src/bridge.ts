@@ -276,6 +276,8 @@ interface AndroidBridge {
   systemTheme?(): string;
   cancelTool?(reqId: string): void;
   cancelSshTransfer?(key: string): void;
+  /** R81b-③: 对话流待确认卡片接受/拒绝（等价 transfer_accept，仅对已有 pending 生效）。 */
+  resolveTransferPending?(id: string, accept: boolean, session: string): string;
   lastShellResult?(): string;
   /* R20: 八域 UI 命令（可选；浏览器预览下全部缺失）。 */
   uiToast?(message: string, long: boolean): string;
@@ -669,6 +671,17 @@ export function cancelAgentWork(): void {
 
 export function cancelSshTransfer(key: string): void {
   try { bridge()?.cancelSshTransfer?.(key); } catch { /* older APK */ }
+}
+
+/** R81b-③: 卡片按钮调用原生 resolveTransferPending；桥缺失/异常/非 ok 均返回 false。 */
+export function resolveTransferPending(id: string, accept: boolean, session: string): boolean {
+  try {
+    const raw = bridge()?.resolveTransferPending?.(id, accept, session);
+    if (!raw) return false;
+    return (JSON.parse(raw) as { ok?: boolean })?.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 const recentConfirmations = new Map<string, { decision: Promise<boolean>; expiresAt: number }>();
@@ -1138,6 +1151,11 @@ function handleEvent(payload: string): void {
 
   if (type === "ssh.transfer.progress" || type === "ssh.transfer.done") {
     window.dispatchEvent(new CustomEvent("andagent:ssh-transfer", { detail: event }));
+    return;
+  }
+
+  if (type === "transfer.pending" || type === "transfer.progress" || type === "transfer.done") {
+    window.dispatchEvent(new CustomEvent("andagent:transfer", { detail: event }));
     return;
   }
 

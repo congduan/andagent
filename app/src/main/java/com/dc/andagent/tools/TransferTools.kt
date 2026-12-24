@@ -274,12 +274,14 @@ class TransferTool(
     private val advertiserFactory: () -> TransferAdvertiserHandle = { NsdTransferAdvertiser(context) },
     /** 测试可注入的发现服务工厂；生产走 NSD。 */
     private val discoveryFactory: () -> TransferDiscoveryService = { NsdTransferDiscovery(context) },
+    /** R81b-③: 发送进度/终态事件出口；默认走进程级 [TransferEventSink]。 */
+    private val onEvent: (TransferProgressEvent) -> Unit = { TransferEventSink.emit(it) },
 ) : Tool {
     override val description: String = when (name) {
-        "transfer_listen" -> "开启/停止/查询本机局域网 HTTP 互传监听（andagent-transfer/1，默认 8978）。start 生成一次性 6 位配对码与 urls；配对码重启即失效，长期令牌见 transfer_pair show。同局域网发现见 transfer_discover（R81b-①）；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
+        "transfer_listen" -> "开启/停止/查询本机局域网 HTTP 互传监听（andagent-transfer/1，默认 8978）。start 生成一次性 6 位配对码与 urls；配对码重启即失效，长期令牌见 transfer_pair show。同局域网发现见 transfer_discover（R81b-①）；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 已上线（只显示本机发送/接收进度与待确认，待确认卡片带接受/拒绝按钮等价 transfer_accept；仍不支持手机贴手机 HCE 直传，NFC 仍是标签中转；仍不支持发送端取消传输；无 web 时用工具口径不变）。"
         "transfer_discover" -> "用 NSD/mDNS 发现同局域网正在监听的 andagent 设备，返回 name/host/port/url/proto/self；不含任何凭据；超时默认 4 秒；结果不保证完整，失败时看 errors；txt 仅保留 proto/name/v 白名单，对端广播属未认证数据"
         "transfer_send" -> "把本地文件经 HTTP 发到对端（多文件串行、断点续传、SHA-256 校验）。host 用对端 urls 里的 ip 或 ip:port；code 为一次性配对码，peer 为 transfer_pair 登记的 nickname（用长期令牌）。未信任发送方需接收方先 transfer_accept；破坏性：外发文件需用户确认。"
-        "transfer_accept" -> "接收确认闸：action=list 查看 pending 传输，accept/reject 按 id 放行或拒绝。未信任发送方且对端 require_confirm=true 时进入 pending。"
+        "transfer_accept" -> "接收确认闸：action=list 查看 pending 传输，accept/reject 按 id 放行或拒绝。未信任发送方且对端 require_confirm=true 时进入 pending。会话内待确认传输也会以卡片形式出现在对话流（按钮等价于本工具）。"
         "transfer_pair" -> "管理本机互传令牌与信任对端清单：show 完整展示 self_token（等同于配对凭据，别给陌生人）；list/add/remove 只出掩码。令牌存本机 KV（配对凭据本身，非 API key），不落日志。"
         "transfer_history" -> "查看或清空最近 50 条互传记录（direction=send/receive，最新在前），不含配对码或令牌。"
         else -> "R81a 双机互传工具"
@@ -350,6 +352,11 @@ class TransferTool(
         put("reason", reason)
         if (detail != null) put("message", detail)
     }.toString()
+
+    /** R81b-③: 事件监听方抛异常绝不能打断发送流程。 */
+    private fun emitEvent(event: TransferProgressEvent) {
+        runCatching { onEvent(event) }
+    }
 
     private fun readStringSetting(key: String): String? =
         trustStore.readJson(key)?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() as? JsonPrimitive }
@@ -457,9 +464,9 @@ class TransferTool(
                 put("advertiseNote", "mDNS 广播不可用（个别机型/系统策略），对端无法自动发现，请用 urls 手动填 host；监听本身不受影响。")
             }
             put("note", if (urls.isEmpty()) {
-                "配对码每次 start 重新生成、重启即失效；取不到非回环 IPv4，请手动填对端 Wi-Fi IP。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
+                "配对码每次 start 重新生成、重启即失效；取不到非回环 IPv4，请手动填对端 Wi-Fi IP。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 已上线（只显示本机发送/接收进度与待确认，待确认卡片带接受/拒绝按钮等价 transfer_accept；仍不支持手机贴手机 HCE 直传，NFC 仍是标签中转；仍不支持发送端取消传输；无 web 时用工具口径不变）。"
             } else {
-                "配对码每次 start 重新生成、重启即失效；长期令牌见 transfer_pair show。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 未上线。"
+                "配对码每次 start 重新生成、重启即失效；长期令牌见 transfer_pair show。同局域网发现见 transfer_discover；NFC 碰一碰配对见 transfer_nfc_write/read；对话流进度卡 UI 已上线（只显示本机发送/接收进度与待确认，待确认卡片带接受/拒绝按钮等价 transfer_accept；仍不支持手机贴手机 HCE 直传，NFC 仍是标签中转；仍不支持发送端取消传输；无 web 时用工具口径不变）。"
             })
         }.toString()
     }
@@ -505,29 +512,57 @@ class TransferTool(
             .distinct()
             .take(TransferCodec.MAX_FILES_PER_SEND)
         if (paths.isEmpty()) return fail("bad_request", "paths 为空")
+        // R81b-③: 每次调用生成一次性调用 ID，避免并发/连续发送同名文件时事件行互相覆盖。
+        val callId = java.util.UUID.randomUUID().toString().take(8).lowercase()
+        val doneReason = { raw: String? -> raw?.takeIf { TransferCodec.isKnownReason(it) } ?: "failed" }
+        fun failAll(reason: String, detail: String? = null): String {
+            paths.forEachIndexed { idx, path ->
+                val file = File(path)
+                emitEvent(
+                    TransferProgressEvent(
+                        type = "transfer.done",
+                        key = "send:$callId:$idx",
+                        name = file.name,
+                        direction = "send",
+                        percent = 0,
+                        bytes = 0,
+                        total = 0,
+                        ok = false,
+                        reason = doneReason(reason),
+                    ),
+                )
+            }
+            return fail(reason, detail)
+        }
         val code = args.strArg("code")
         val peerNickname = args.strArg("peer")
         val auth: String
         var hostText = args.strArg("host")
         if (code != null && !TransferCodec.isSixDigitCode(TransferCodec.normalizePairingCode(code))) {
-            return fail("bad_pairing_code")
+            return failAll("bad_pairing_code")
         }
         if (code == null && peerNickname == null) {
-            return fail("bad_request", "code 与 peer 二选一必填：一次性配对码用 code，长期配对用 peer")
+            return failAll("bad_request", "code 与 peer 二选一必填：一次性配对码用 code，长期配对用 peer")
         }
-        val peer = peerNickname?.let { resolvePeer(it) }
-        if (peerNickname != null && peer == null) return fail("unknown_id", "peer 未登记：$peerNickname")
+        val peer = if (peerNickname != null) {
+            val resolved = runCatching { resolvePeer(peerNickname) }
+            if (resolved.isFailure) {
+                return failAll("bad_request", resolved.exceptionOrNull()?.message)
+            }
+            resolved.getOrNull()
+        } else null
+        if (peerNickname != null && peer == null) return failAll("unknown_id", "peer 未登记：$peerNickname")
         if (code != null) {
             auth = "code:" + TransferCodec.normalizePairingCode(code)
         } else {
             auth = "token:" + peer!!.token
             if (hostText.isNullOrBlank()) hostText = peer.host
         }
-        if (hostText.isNullOrBlank()) return fail("bad_request", "缺少 host")
+        if (hostText.isNullOrBlank()) return failAll("bad_request", "缺少 host")
         val (host, port) = try {
             TransferCodec.parseHostPort(hostText)
         } catch (e: IllegalArgumentException) {
-            return fail("bad_request", e.message)
+            return failAll("bad_request", e.message)
         }
         val waitConfirmMs = (args.longArg("wait_confirm_ms") ?: TransferCodec.DEFAULT_WAIT_CONFIRM_MS)
             .coerceIn(0L, TransferCodec.MAX_WAIT_CONFIRM_MS)
@@ -541,12 +576,15 @@ class TransferTool(
         val overallDeadline = System.currentTimeMillis() +
             minOf(paths.size.toLong() * (waitConfirmMs + timeoutMs), taskBudgetMs)
         val results = buildJsonArray {
-            for (path in paths) {
+            val throttle = TransferProgressThrottle()
+            paths.forEachIndexed { idx, path ->
                 val file = File(path)
                 val readable = file.isAbsolute && file.isFile && file.canRead()
                 val canonical = if (readable) TransferCodec.canonicalAllowedFile(file, allowedRoots) else null
                 val now = System.currentTimeMillis()
                 val fileDeadline = minOf(now + waitConfirmMs + timeoutMs, overallDeadline)
+                val sendKey = "send:$callId:$idx"
+                val total = canonical?.length() ?: 0L
                 val result = when {
                     !readable -> TransferSendResult(
                         ok = false,
@@ -570,9 +608,42 @@ class TransferTool(
                         auth,
                         waitConfirmMs,
                         timeoutMs,
+                        onProgress = { sent, tot ->
+                            val p = percentOf(sent, tot)
+                            if (throttle.allow(sendKey, p, System.currentTimeMillis())) {
+                                emitEvent(
+                                    TransferProgressEvent(
+                                        type = "transfer.progress",
+                                        key = sendKey,
+                                        name = file.name,
+                                        direction = "send",
+                                        percent = p,
+                                        bytes = sent,
+                                        total = tot,
+                                    ),
+                                )
+                            }
+                        },
                         deadlineAtMs = fileDeadline,
                     )
                 }
+                // R81b-③: 每个路径处理完发唯一一个终态事件（含前置失败与 client.send 失败）。
+                emitEvent(
+                    TransferProgressEvent(
+                        type = "transfer.done",
+                        key = sendKey,
+                        name = file.name,
+                        direction = "send",
+                        percent = if (result.ok) 100 else percentOf(result.bytes, total),
+                        bytes = result.bytes,
+                        total = total,
+                        ok = result.ok,
+                        reason = if (result.ok) null else (
+                            result.reason?.takeIf { TransferCodec.isKnownReason(it) } ?: "failed"
+                            ),
+                    ),
+                )
+                throttle.clear(sendKey)
                 add(buildJsonObject {
                     put("path", path)
                     put("ok", result.ok)
