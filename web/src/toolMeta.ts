@@ -311,6 +311,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   watchface_push: { label: "推送表盘到手表", labelEn: "Push watch face", icon: "package", destructive: true },
   // R81a: 双机极速互传（仅 transfer_send 外发文件需用户确认，与 Kotlin TransferTool.destructive 对齐）。
   transfer_listen: { label: "互传监听", labelEn: "Transfer listen", icon: "wifi" },
+  transfer_discover: { label: "发现附近互传设备", labelEn: "Discover transfer peers", icon: "search" },
   transfer_send: { label: "发送文件到对端", labelEn: "Send file to peer", icon: "upload", destructive: true },
   transfer_accept: { label: "确认接收传输", labelEn: "Accept transfer", icon: "check" },
   transfer_pair: { label: "互传配对凭据", labelEn: "Transfer pairing", icon: "key" },
