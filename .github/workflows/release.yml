@@ -78,10 +78,22 @@ jobs:
           name: release-apk
           path: dist/
 
+      - name: Select release notes
+        id: notes
+        run: |
+          VER=$(grep versionName app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          NOTES="RELEASE_NOTES_v${VER}.md"
+          if [ -f "$NOTES" ]; then
+            echo "path=$NOTES" >> "$GITHUB_OUTPUT"
+          else
+            printf '# AndAgent v%s\n\nSee the commit history for details.\n' "$VER" > release_notes_fallback.md
+            echo "path=release_notes_fallback.md" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          body_path: RELEASE_NOTES_v0.25.2.md
+          body_path: ${{ steps.notes.outputs.path }}
           files: |
             dist/*.apk
             dist/*.sha256
