@@ -14,6 +14,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -40,6 +41,57 @@ class LlamaTool(private val context: Context, override val name: String) : Tool 
         @Volatile private var downloadTotalBytes: Long = -1
         const val RECOMMENDED_NAME = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
         const val RECOMMENDED_URL = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+
+        /** R80③: model file currently loaded (empty when nothing is loaded). */
+        internal fun loadedModelName(): String? = loadedName
+
+        /**
+         * R80③: blocking entry point used by [LocalLlmServer] handler threads.
+         * Shares the same busy/nativeRunning gates as the tool path so the
+         * endpoint and `llama_generate` never drive llama.cpp concurrently.
+         */
+        internal fun serverGenerate(prompt: String, maxTokens: Int, temperature: Float): LocalLlmOutcome {
+            if (loadedName == null) return LocalLlmOutcome.Fail(503, "本地模型未加载：先调用 llama_load")
+            if (nativeRunning.get() || !busy.compareAndSet(false, true)) {
+                return LocalLlmOutcome.Fail(429, "本地模型正忙，请稍后再试")
+            }
+            try {
+                if (loadedName == null) return LocalLlmOutcome.Fail(503, "本地模型未加载：先调用 llama_load")
+                var timedOut = false
+                val text = runBlocking {
+                    try {
+                        nativeGenerate(prompt, maxTokens, temperature)
+                    } catch (_: TimeoutCancellationException) {
+                        timedOut = true
+                        null
+                    }
+                }
+                if (timedOut) return LocalLlmOutcome.Fail(504, "本地生成超过 120 秒，已取消")
+                if (text == null) return LocalLlmOutcome.Fail(500, "本地生成失败或中断")
+                val tokens = LlamaNative.generatedTokens()
+                // The JNI loop ends on EOG, on max_tokens, or when n_ctx (2048) fills up;
+                // it reports no reason, so only the max_tokens cut is detectable here.
+                val finishReason = if (tokens >= maxTokens) "length" else "stop"
+                return LocalLlmOutcome.Ok(text, tokens, finishReason)
+            } finally {
+                busy.set(false)
+            }
+        }
+
+        private suspend fun nativeGenerate(prompt: String, maxTokens: Int, temperature: Float): String? =
+            withTimeout(120_000) {
+                LlamaNative.resetCancellation()
+                nativeRunning.set(true)
+                suspendCancellableCoroutine<String?> { continuation ->
+                    continuation.invokeOnCancellation { LlamaNative.cancel() }
+                    Thread({
+                        try {
+                            val result = runCatching { LlamaNative.generate(prompt, maxTokens, temperature) }.getOrNull()
+                            if (continuation.isActive) continuation.resume(result)
+                        } finally { nativeRunning.set(false) }
+                    }, "llama-generate").start()
+                }
+            }
     }
     private val dir get() = File(context.filesDir, "llama-models").apply { mkdirs() }
     override val description = "本机 llama.cpp CPU 推理；0.5B 模型仅适合格式化、分类和轻问答。"
@@ -173,19 +225,7 @@ class LlamaTool(private val context: Context, override val name: String) : Tool 
         val temperature = args["temperature"]?.toString()?.toFloatOrNull() ?: 0.7f
         if (maxTokens !in 1..512 || temperature !in 0f..2f || !temperature.isFinite()) return "ERROR: 参数超出范围"
         val start = System.nanoTime()
-        LlamaNative.resetCancellation()
-        nativeRunning.set(true)
-        val text = try { withTimeout(120_000) {
-            suspendCancellableCoroutine<String?> { continuation ->
-                continuation.invokeOnCancellation { LlamaNative.cancel() }
-                Thread({
-                    try {
-                        val result = runCatching { LlamaNative.generate(prompt, maxTokens, temperature) }.getOrNull()
-                        if (continuation.isActive) continuation.resume(result)
-                    } finally { nativeRunning.set(false) }
-                }, "llama-generate").start()
-            }
-        } } catch (_: TimeoutCancellationException) {
+        val text = try { nativeGenerate(prompt, maxTokens, temperature) } catch (_: TimeoutCancellationException) {
             return "ERROR: 本地生成超过 120 秒，已取消"
         } ?: return "ERROR: 生成中断或失败"
         val tokens = LlamaNative.generatedTokens()

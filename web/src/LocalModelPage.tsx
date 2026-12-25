@@ -80,7 +80,8 @@ function parseGenerate(text: string): GenData | null {
 
 /**
  * 设置页「本地模型」卡片：管理端侧 GGUF 模型（llama.cpp），完全走工具通道。
- * 只做状态/下载/加载/卸载/删除/生成测试；三档路由与 LocalLlmServer 端点尚未接入，页面如实标注。
+ * 只做状态/下载/加载/卸载/删除/生成测试；三档路由与断网自动回落尚未接入，页面如实标注；
+ * OpenAI 兼容本地端点由 llama_server_start 工具启动（不在本页 UI 内），页面如实标注。
  */
 export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
   const { t } = useI18n();
