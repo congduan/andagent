@@ -71,7 +71,7 @@ Other features:
 
 - **Rich rendering**: Markdown fenced blocks dispatch `chart` (ECharts), `photos`, `image`, `kv`, `geo`, `audio`, `video`, `camera`, and `widget` cards, plus highlight.js syntax highlighting and GFM tables.
 - **Script engine**: QuickJS runs on a dedicated thread (64 MB memory limit, native interrupt-based timeout) and exposes the `andagent.tool/docx/pptx/xlsx/db/log` JS API. Scripts live in the app's external `scripts/` directory with path-traversal checks.
-- **Home-screen widgets**: declarative `WidgetSpec v2` with STATIC / HTTP / SYSTEM / SCRIPT data sources and WorkManager-scheduled refreshes.
+- **Home-screen widgets**: declarative `WidgetSpec v3` with text, progress, image, gauge and chart nodes, STATIC / HTTP / SYSTEM / SCRIPT data sources and WorkManager-scheduled refreshes.
 - **Database browser**: `dbgui/` provides a read-only SQL UI built on sql.js + Grid.js.
 - **Document generation**: hand-written OOXML in pure Kotlin for docx/pptx/xlsx.
 - **Layered memory**: core memories stay in context; relevant archived memories are retrieved as needed.

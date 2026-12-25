@@ -5,7 +5,7 @@ import { showError, showResult } from "./toast";
 import { Icon } from "./icons";
 
 /**
- * ```widget fence: an in-conversation WYSIWYG preview of a WidgetSpec v2.
+ * ```widget fence: an in-conversation WYSIWYG preview of a WidgetSpec v3.
  *
  * Rendering is an HTML approximation of the Kotlin RemoteViews renderer
  * (RemoteViews cannot be rendered offscreen without AppWidgetManager): the
@@ -16,7 +16,7 @@ import { Icon } from "./icons";
  * widget runtime uses); HTTP sources show sample/fallback values only.
  */
 
-type NodeType = "COLUMN" | "ROW" | "TEXT" | "SPACER" | "PROGRESS";
+type NodeType = "COLUMN" | "ROW" | "TEXT" | "SPACER" | "PROGRESS" | "IMAGE" | "GAUGE" | "CHART";
 type Binding = "LITERAL" | "DATE" | "BATTERY" | "COUNTDOWN" | "DATA";
 type SourceType = "STATIC" | "HTTP" | "SCRIPT" | "SYSTEM";
 
@@ -34,6 +34,8 @@ interface WNode {
   source: string | null;
   field: string | null;
   fallback: string | null;
+  image: string | null;
+  height: number;
   children: WNode[];
 }
 
@@ -48,7 +50,7 @@ interface SourceSpec {
 }
 
 interface Spec {
-  schemaVersion: 2;
+  schemaVersion: 3;
   name: string;
   background: string;
   padding: number;
@@ -66,6 +68,68 @@ const BLOCKED_SCHEMES = new Set([
 const SYSTEM_PROVIDERS = new Set([
   "BATTERY", "CLOCK", "NETWORK", "LOCALE", "STORAGE", "DEVICE_INFO", "BATTERY_DETAIL", "STEPS_TODAY",
 ]);
+const IMAGE_SCHEMES = new Set(["content", "android.resource"]);
+/** Mirrors WidgetNodeRules.MAX_SERIES_ABS / MAX_SERIES_POINTS. */
+const MAX_SERIES_ABS = 1e9;
+const MAX_SERIES_POINTS = 60;
+
+function imageUriAllowed(uri: string | null): boolean {
+  if (uri === null || uri.length === 0 || uri.length > 2048) return false;
+  // ASCII whitespace only, mirroring WidgetNodeRules.ASCII_WHITESPACE (JS `\s` also matches NBSP/U+FEFF).
+  if (/[\t\n\v\f\r ]/.test(uri)) return false;
+  if (!uri.includes("://")) return false;
+  const scheme = uri.substring(0, uri.indexOf(":")).toLowerCase();
+  if (!IMAGE_SCHEMES.has(scheme)) return false;
+  return uri.substring(uri.indexOf("://") + 3).length > 0;
+}
+
+function effectiveHeight(node: WNode): number {
+  if (node.height > 0) return node.height;
+  switch (node.type) {
+    case "IMAGE":
+      return 64;
+    case "GAUGE":
+      return 48;
+    case "CHART":
+      return 32;
+    default:
+      return 0;
+  }
+}
+
+function parseSeries(raw: string | null): number[] {
+  if (raw === null) return [];
+  const out: number[] = [];
+  for (const token of raw.split(/[,\t\n\r\v\f ]+/)) {
+    if (!token) continue;
+    // Same decimal grammar as Kotlin WidgetNodeRules.seriesToken (rejects 0x10, Infinity, NaN).
+    if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(token)) continue;
+    const n = Number(token);
+    if (!Number.isFinite(n) || Math.abs(n) > MAX_SERIES_ABS) continue;
+    out.push(n);
+  }
+  return out.slice(-MAX_SERIES_POINTS);
+}
+
+function polyline(series: number[], width: number, height: number, inset: number): [number, number][] {
+  if (series.length === 0) return [];
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const pad = Math.min(Math.max(0, inset), Math.min(w, h) / 2);
+  if (series.length === 1) return [[w / 2, h / 2]];
+  const min = Math.min(...series);
+  const max = Math.max(...series);
+  const span = max - min;
+  const innerW = w - 2 * pad;
+  const innerH = h - 2 * pad;
+  return series.map((v, i) => {
+    const x = pad + (i * innerW) / (series.length - 1);
+    // Normalize before scaling so huge-but-finite inputs cannot overflow into non-finite y.
+    const norm = span === 0 ? 0.5 : (v - min) / span;
+    const y = span === 0 ? h / 2 : h - pad - norm * innerH;
+    return [x, y];
+  });
+}
 
 function fail(message: string): never {
   throw new Error(message);
@@ -93,11 +157,25 @@ function asFields(value: unknown): Record<string, string> {
   return out;
 }
 
+/** Kotlin decodes `image: String?`; explicit non-string values are rejected the same way over there. */
+function parseImageField(r: Record<string, unknown>): string | null {
+  if (r.image === undefined || r.image === null) return null;
+  if (typeof r.image !== "string") fail(translate("widgetImageType"));
+  return r.image;
+}
+
+/** Kotlin decodes `height: Int = 0`; a present value must be a JSON integer, not a string or fraction. */
+function parseHeightField(r: Record<string, unknown>): number {
+  if (r.height === undefined) return 0;
+  if (typeof r.height !== "number" || !Number.isInteger(r.height)) fail(translate("widgetHeightInteger"));
+  return r.height;
+}
+
 function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail(`${path} ${translate("widgetNodeObject")}`);
   const r = raw as Record<string, unknown>;
   const type = String(r.type ?? "").toUpperCase() as NodeType;
-  if (!["COLUMN", "ROW", "TEXT", "SPACER", "PROGRESS"].includes(type)) {
+  if (!["COLUMN", "ROW", "TEXT", "SPACER", "PROGRESS", "IMAGE", "GAUGE", "CHART"].includes(type)) {
     fail(`${path} ${translate("widgetNodeTypeInvalid")}：${String(r.type ?? translate("widgetUnspecified"))}`);
   }
   const container = type === "COLUMN" || type === "ROW";
@@ -115,6 +193,8 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
     source: asStr(r.source),
     field: asStr(r.field),
     fallback: asStr(r.fallback),
+    image: parseImageField(r),
+    height: parseHeightField(r),
     children: [],
   };
   if (node.text.length > 400) fail(translate("widgetTextTooLong"));
@@ -124,6 +204,16 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
   if (node.padding < 0 || node.padding > 24) fail(translate("widgetNodePadding"));
   if (node.size < 0 || node.size > 64) fail(translate("widgetSpacing"));
   if (node.value < 0 || node.value > 100) fail(translate("widgetProgressRange"));
+  if (node.height < 0 || node.height > 120) fail(translate("widgetHeightRange"));
+  if (type === "IMAGE") {
+    if (node.height !== 0 && (node.height < 16 || node.height > 120)) fail(translate("widgetImageHeight"));
+  } else if (type === "GAUGE") {
+    if (node.height !== 0 && (node.height < 24 || node.height > 64)) fail(translate("widgetGaugeHeight"));
+  } else if (type === "CHART") {
+    if (node.height !== 0 && (node.height < 16 || node.height > 64)) fail(translate("widgetChartHeight"));
+  } else if (node.height !== 0) {
+    fail(translate("widgetHeightOnly"));
+  }
   if (!["LITERAL", "DATE", "BATTERY", "COUNTDOWN", "DATA"].includes(node.binding)) {
     fail(`${path} ${translate("widgetBindingInvalid")}：${String(r.binding ?? "")}`);
   }
@@ -134,6 +224,21 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
   if (type === "PROGRESS" && !["LITERAL", "BATTERY", "DATA"].includes(node.binding)) {
     fail(translate("widgetProgressBinding"));
   }
+  if (type === "GAUGE" && !["LITERAL", "BATTERY", "DATA"].includes(node.binding)) {
+    fail(translate("widgetGaugeBinding"));
+  }
+  if (type === "CHART" && node.binding !== "DATA") fail(translate("widgetChartBinding"));
+  if (type === "IMAGE") {
+    if (node.binding !== "LITERAL" && node.binding !== "DATA") fail(translate("widgetImageBinding"));
+    if (node.binding === "LITERAL") {
+      if (!node.image) fail(translate("widgetImageRequired"));
+      if (!imageUriAllowed(node.image)) fail(translate("widgetImageUri"));
+    } else if (node.image !== null) {
+      fail(translate("widgetImageDataImage"));
+    }
+  } else if (node.image !== null) {
+    fail(translate("widgetImageOnly"));
+  }
   if (node.binding === "COUNTDOWN") {
     if (!node.targetDate) fail(translate("widgetCountdownTarget"));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(node.targetDate) || !Number.isFinite(Date.parse(`${node.targetDate}T00:00:00`))) {
@@ -141,7 +246,7 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
     }
   }
   if (node.binding === "DATA") {
-    if (type !== "TEXT" && type !== "PROGRESS") fail(translate("widgetDataNode"));
+    if (!["TEXT", "PROGRESS", "GAUGE", "CHART", "IMAGE"].includes(type)) fail(translate("widgetDataNode"));
     if (!node.source) fail(translate("widgetSourceRequired"));
     if (!node.field) fail(translate("widgetFieldRequired"));
     if (!SOURCE_KEY_RE.test(node.source)) fail(translate("widgetSourceNameInvalid"));
@@ -174,7 +279,7 @@ function normalize(code: string): Spec {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) fail(translate("widgetObjectRequired"));
   const r = parsed as Record<string, unknown>;
   const version = asInt(r.schemaVersion, 2);
-  if (version !== 1 && version !== 2) fail(translate("widgetVersionUnsupported"));
+  if (version !== 1 && version !== 2 && version !== 3) fail(translate("widgetVersionUnsupported"));
   const name = typeof r.name === "string" ? r.name : "";
   if (!name.trim() || name.length > 60) fail(translate("widgetNameLength"));
   const background = asStr(r.background, "#17212C") ?? "#17212C";
@@ -183,7 +288,7 @@ function normalize(code: string): Spec {
   if (padding < 0 || padding > 32) fail(translate("widgetPadding"));
 
   const spec: Spec = {
-    schemaVersion: 2, // v1 is migrated on read, like SpecCodec.migrate
+    schemaVersion: 3, // v1/v2 are migrated on read, like SpecCodec.migrate
     name,
     background,
     padding,
@@ -266,6 +371,8 @@ function canonicalJson(spec: Spec): string {
     ...(n.source !== null ? { source: n.source } : {}),
     ...(n.field !== null ? { field: n.field } : {}),
     ...(n.fallback !== null ? { fallback: n.fallback } : {}),
+    ...(n.image !== null ? { image: n.image } : {}),
+    ...(n.height > 0 ? { height: n.height } : {}),
     children: n.children.map(node),
   });
   const source = (s: SourceSpec): Record<string, unknown> => ({
@@ -521,6 +628,77 @@ function NodeView({
         >
           <div className="wp-progress-fill" style={{ width: `${value}%` }} />
         </div>
+      );
+    }
+    case "IMAGE":
+      return (
+        <div className="wp-image" style={{ height: effectiveHeight(node), padding: pad }}>
+          <span>{translate("widgetImagePlaceholder")}</span>
+        </div>
+      );
+    case "GAUGE": {
+      const value = bindProgress(node, battery, sources);
+      const sweep = (value / 100) * 270;
+      const cx = 50;
+      const cy = 50;
+      const r = 38;
+      const arc = (start: number, deg: number) => {
+        const rad = (d: number) => (d * Math.PI) / 180;
+        const x0 = cx + r * Math.cos(rad(start));
+        const y0 = cy + r * Math.sin(rad(start));
+        const x1 = cx + r * Math.cos(rad(start + deg));
+        const y1 = cy + r * Math.sin(rad(start + deg));
+        const large = deg > 180 ? 1 : 0;
+        return `M ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1}`;
+      };
+      return (
+        <svg
+          className="wp-gauge"
+          viewBox="0 0 100 100"
+          role="img"
+          aria-valuenow={value}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={`${value}%`}
+          style={{ height: effectiveHeight(node) }}
+        >
+          <path d={arc(135, 270)} fill="none" stroke={cssColor(node.color)} strokeOpacity={0.25} strokeWidth={10} strokeLinecap="round" />
+          {sweep > 0 && (
+            <path d={arc(135, sweep)} fill="none" stroke={cssColor(node.color)} strokeWidth={10} strokeLinecap="round" />
+          )}
+        </svg>
+      );
+    }
+    case "CHART": {
+      const raw = node.binding === "DATA"
+        ? (sources[node.source ?? ""]?.[node.field ?? ""] ?? node.fallback ?? null)
+        : null;
+      const series = parseSeries(raw);
+      const last = series.length > 0 ? series[series.length - 1] : null;
+      const lastLabel = last === null ? "" : String(last);
+      const points = polyline(series, 100, 32, 2);
+      return (
+        <svg
+          className="wp-chart"
+          viewBox="0 0 100 32"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={lastLabel || translate("widgetNoData")}
+          style={{ height: effectiveHeight(node), padding: pad || undefined }}
+        >
+          {points.length === 1 ? (
+            <circle cx={points[0][0]} cy={points[0][1]} r={2} fill={cssColor(node.color)} />
+          ) : points.length > 1 ? (
+            <polyline
+              fill="none"
+              stroke={cssColor(node.color)}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={points.map(([x, y]) => `${x},${y}`).join(" ")}
+            />
+          ) : null}
+        </svg>
       );
     }
   }

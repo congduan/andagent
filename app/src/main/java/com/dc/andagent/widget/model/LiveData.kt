@@ -31,7 +31,8 @@ object Bindings {
 
     fun progress(node: WidgetNode, data: DataSnapshot): Int = when (node.binding) {
         Binding.BATTERY -> data.battery ?: 0
-        Binding.DATA -> data.value(node.source, node.field)?.toDoubleOrNull()?.roundToInt()?.coerceIn(0, 100) ?: node.value
+        Binding.DATA -> data.value(node.source, node.field)?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() }?.roundToInt()?.coerceIn(0, 100) ?: node.value
         else -> node.value
     }
 }

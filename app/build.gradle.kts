@@ -69,6 +69,10 @@ android {
     // AGP 8.7.3 默认的 27.0.12077973 在本机仅剩空壳安装目录，显式锁定可用版本。
     ndkVersion = "26.1.10909125"
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     defaultConfig {
         applicationId = "com.dc.andagent"
         minSdk = 26

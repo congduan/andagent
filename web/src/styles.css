@@ -3703,6 +3703,9 @@ button:disabled {
 .wp-text { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; line-height: 1.25; }
 .wp-progress { position: relative; height: 8px; width: 100%; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
 .wp-progress-fill { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 4px; background: var(--accent); }
+.wp-image { width: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--muted); font-size: 11px; text-align: center; }
+.wp-gauge { display: block; width: 100%; max-width: 100%; height: 48px; }
+.wp-chart { display: block; width: 100%; height: 32px; }
 .wp-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
 .wp-status { font-size: 11px; color: var(--muted); }
 .wp-refresh { font-size: 14px; color: var(--ok); }

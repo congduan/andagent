@@ -3,11 +3,17 @@ package com.dc.andagent.widget.model
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.time.LocalDate
 
 @Serializable
 data class WidgetSpec(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val name: String,
     val background: String = "#17212C",
     val padding: Int = 16,
@@ -44,7 +50,7 @@ data class SourceSpec(
 )
 
 @Serializable
-enum class NodeType { COLUMN, ROW, TEXT, SPACER, PROGRESS }
+enum class NodeType { COLUMN, ROW, TEXT, SPACER, PROGRESS, IMAGE, GAUGE, CHART }
 @Serializable
 enum class Binding { LITERAL, DATE, BATTERY, COUNTDOWN, DATA }
 
@@ -65,6 +71,10 @@ data class WidgetNode(
     val fallback: String? = null,
     /** Scheme URI opened when this node is tapped, e.g. "widgetchat://edit" or "https://example.com". */
     val click: String? = null,
+    /** Literal URI for IMAGE nodes (content:// or android.resource://). */
+    val image: String? = null,
+    /** Explicit height in dp; 0 = type default. */
+    val height: Int = 0,
     val children: List<WidgetNode> = emptyList()
 )
 
@@ -99,17 +109,42 @@ object SpecCodec {
                 '}', ']' -> depth--
             }
         }
-        return migrate(json.decodeFromString<WidgetSpec>(raw)).also(::validate)
+        val element = json.parseToJsonElement(raw)
+        checkNodeFieldTypes(element)
+        return migrate(json.decodeFromJsonElement<WidgetSpec>(element)).also(::validate)
     }
 
-    /** Reads configuration written before v2. The returned spec is always current. */
-    fun migrate(spec: WidgetSpec): WidgetSpec =
-        if (spec.schemaVersion == 1) spec.copy(schemaVersion = 2) else spec
+    private val intToken = Regex("-?\\d+")
+
+    /**
+     * kotlinx.serialization's default (non-lenient) Int decoder still accepts quoted numbers such as
+     * "40" and would silently truncate 24.5. Enforce the same strict JSON types web normNode enforces:
+     * `height` must be a JSON integer and `image` must be a string or null.
+     */
+    private fun checkNodeFieldTypes(root: JsonElement) {
+        fun visit(el: JsonElement?) {
+            val obj = el as? JsonObject ?: return
+            obj["height"]?.let { v ->
+                require(v is JsonPrimitive && !v.isString && intToken.matches(v.content)) { "高度须为整数" }
+            }
+            obj["image"]?.let { v ->
+                require(v is JsonNull || (v is JsonPrimitive && v.isString)) { "image 须为字符串" }
+            }
+            (obj["children"] as? JsonArray)?.forEach { visit(it) }
+        }
+        visit((root as? JsonObject)?.get("root"))
+    }
+
+    /** Reads configuration written before v3. The returned spec is always current. */
+    fun migrate(spec: WidgetSpec): WidgetSpec = when (spec.schemaVersion) {
+        1, 2 -> spec.copy(schemaVersion = 3)
+        else -> spec
+    }
 
     fun encode(spec: WidgetSpec): String { validate(spec); return json.encodeToString(spec) }
 
     fun validate(spec: WidgetSpec) {
-        require(spec.schemaVersion == 2) { "暂不支持此配置版本" }
+        require(spec.schemaVersion == 3) { "暂不支持此配置版本" }
         require(spec.name.isNotBlank() && spec.name.length <= 60) { "名称须为 1–60 个字符" }
         require(color.matches(spec.background)) { "背景须为 #RRGGBB 或 #AARRGGBB" }
         require(spec.padding in 0..32) { "组件边距须为 0–32" }
@@ -126,6 +161,13 @@ object SpecCodec {
             require(color.matches(node.color)) { "文字颜色格式错误" }
             require(node.size in 0..64) { "间距须为 0–64" }
             require(node.value in 0..100) { "进度须为 0–100" }
+            require(node.height in 0..120) { "高度须为 0–120" }
+            when (node.type) {
+                NodeType.IMAGE -> require(node.height == 0 || node.height in 16..120) { "图片高度须为 16–120" }
+                NodeType.GAUGE -> require(node.height == 0 || node.height in 24..64) { "仪表尺寸须为 24–64" }
+                NodeType.CHART -> require(node.height == 0 || node.height in 16..64) { "图表高度须为 16–64" }
+                else -> require(node.height == 0) { "只有图片/仪表/图表节点支持 height" }
+            }
             node.click?.let { click ->
                 require(click.length <= MAX_CLICK_CHARS) { "点击链接不能超过 2048 个字符" }
                 require(clickUri.matches(click)) { "点击链接须为 scheme://… 形式" }
@@ -139,12 +181,30 @@ object SpecCodec {
             require(node.type != NodeType.PROGRESS || node.binding in setOf(Binding.LITERAL, Binding.BATTERY, Binding.DATA)) {
                 "进度条仅支持数值、电量或数据源"
             }
+            require(node.type != NodeType.GAUGE || node.binding in setOf(Binding.LITERAL, Binding.BATTERY, Binding.DATA)) {
+                "仪表仅支持数值、电量或数据源"
+            }
+            require(node.type != NodeType.CHART || node.binding == Binding.DATA) { "图表需要绑定数据源" }
+            if (node.type == NodeType.IMAGE) {
+                require(node.binding == Binding.LITERAL || node.binding == Binding.DATA) { "图片仅支持字面地址或数据源" }
+                if (node.binding == Binding.LITERAL) {
+                    val image = node.image
+                    require(!image.isNullOrEmpty()) { "图片节点需要 image" }
+                    require(WidgetNodeRules.imageUriAllowed(image)) { "图片须为 content:// 或 android.resource:// 地址" }
+                } else {
+                    require(node.image == null) { "数据源图片节点不能声明 image" }
+                }
+            } else {
+                require(node.image == null) { "只有图片节点能声明 image" }
+            }
             if (node.binding == Binding.COUNTDOWN) {
                 requireNotNull(node.targetDate) { "倒计时需要 targetDate" }
                 try { LocalDate.parse(node.targetDate) } catch (_: Exception) { throw IllegalArgumentException("日期格式应为 YYYY-MM-DD") }
             }
             if (node.binding == Binding.DATA) {
-                require(node.type == NodeType.TEXT || node.type == NodeType.PROGRESS) { "只有文字或进度条能绑定数据源" }
+                require(node.type in setOf(NodeType.TEXT, NodeType.PROGRESS, NodeType.GAUGE, NodeType.CHART, NodeType.IMAGE)) {
+                    "只有文字、进度条、图片、仪表或图表能绑定数据源"
+                }
                 val source = node.source
                 requireNotNull(source) { "数据绑定需要 source" }
                 val field = node.field

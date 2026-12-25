@@ -46,6 +46,8 @@ object WidgetSizing {
                 }
                 NodeType.SPACER -> n.size.toFloat()
                 NodeType.PROGRESS -> 8f
+                NodeType.IMAGE, NodeType.GAUGE, NodeType.CHART ->
+                    WidgetNodeRules.effectiveHeight(n.type, n.height).toFloat()
                 NodeType.TEXT -> {
                     val value = Bindings.text(n, data)
                     val paint = TextPaint().apply { textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, n.textSize.toFloat(), context.resources.displayMetrics) }
@@ -60,6 +62,9 @@ object WidgetSizing {
         fun scale(n: WidgetNode, factor: Float): WidgetNode = n.copy(
             textSize = max(11, (n.textSize * factor).roundToInt()),
             size = (n.size * factor).roundToInt(), padding = (n.padding * factor).roundToInt(),
+            // Type default heights (IMAGE 64 / GAUGE 48 / CHART 32) scale too, otherwise a card of
+            // default-height nodes can never shrink and collapses to the primary text fallback.
+            height = WidgetNodeRules.effectiveHeight(n.type, n.height).let { if (it > 0) max(1, (it * factor).roundToInt()) else 0 },
             children = n.children.map { scale(it, factor) }
         )
         for (step in 0..10) {

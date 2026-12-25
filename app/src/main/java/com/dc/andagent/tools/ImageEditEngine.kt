@@ -111,7 +111,7 @@ object ImageEditEngine {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) }.getOrElse { error("图片解码失败：${it.message}") }
         require(options.outWidth > 0 && options.outHeight > 0) { "文件不是有效图片或已损坏" }
-        val orientation = runCatching { ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrDefault(1)
+        val orientation = readOrientation(bytes)
         val (w, h) = effectiveDims(options.outWidth, options.outHeight, orientation)
         return SourceInfo(w, h, options.outMimeType ?: "unknown", bytes.size.toLong(), orientation)
     }
@@ -126,7 +126,7 @@ object ImageEditEngine {
         while (sample < 32 && (bounds.outWidth.toLong() / sample) * (bounds.outHeight / sample) > maxPixels) sample *= 2
         val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }) }.getOrNull()
             ?: error("图片解码失败或内存不足")
-        val orientation = runCatching { ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)
+        val orientation = readOrientation(bytes)
         val matrix = Matrix()
         when (orientation) {
             2 -> matrix.setScale(-1f, 1f)
@@ -709,6 +709,17 @@ object ImageEditEngine {
                 canvas.drawBitmap(b, Rect(src.left.toInt(),src.top.toInt(),src.right.toInt(),src.bottom.toInt()), r, Paint(Paint.FILTER_BITMAP_FLAG)); canvas.restore()
             }
         }
+    }
+
+    /**
+     * Normalizes absent/undefined EXIF orientation to ORIENTATION_NORMAL (1).
+     * Some framework builds (and Robolectric's binary-resource mode) return 0 for a PNG with no EXIF block.
+     */
+    private fun readOrientation(bytes: ByteArray): Int {
+        val raw = runCatching {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return if (raw in 1..8) raw else ExifInterface.ORIENTATION_NORMAL
     }
 }
 

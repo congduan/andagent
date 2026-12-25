@@ -7,10 +7,17 @@ import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.net.Uri
 import android.util.TypedValue
 import android.widget.RemoteViews
+import java.io.InputStream
 import com.dc.andagent.R
 import com.dc.andagent.widget.data.DataCache
 import com.dc.andagent.widget.data.DeviceState
@@ -112,7 +119,12 @@ object WidgetRenderer {
             NodeType.TEXT -> R.layout.node_text
             NodeType.SPACER -> R.layout.node_spacer
             NodeType.PROGRESS -> R.layout.node_progress
+            NodeType.IMAGE -> R.layout.node_image
+            NodeType.GAUGE -> R.layout.node_gauge
+            NodeType.CHART -> R.layout.node_chart
         }
+        val widthPx = dp(context, width).coerceAtLeast(1)
+        val heightPx = dp(context, WidgetNodeRules.effectiveHeight(n.type, n.height).toFloat()).coerceAtLeast(1)
         return RemoteViews(context.packageName, layout).apply {
             val p = dp(context, n.padding)
             setViewPadding(R.id.node, p, p, p, p)
@@ -152,8 +164,151 @@ object WidgetRenderer {
                         else "${Bindings.progress(n, data)}%"
                     )
                 }
+                NodeType.IMAGE -> {
+                    runCatching {
+                        val uriString = if (n.binding == Binding.DATA) data.value(n.source, n.field) ?: n.fallback else n.image
+                        val bitmap = if (WidgetNodeRules.imageUriAllowed(uriString)) {
+                            imageBitmap(context, uriString!!, widthPx, heightPx)
+                        } else null
+                        if (bitmap == null) {
+                            setViewVisibility(R.id.node, View.GONE)
+                        } else {
+                            setImageViewBitmap(R.id.node, bitmap)
+                            setContentDescription(R.id.node, n.text.ifBlank { "图片" })
+                        }
+                    }.onFailure { setViewVisibility(R.id.node, View.GONE) }
+                }
+                NodeType.GAUGE -> {
+                    val value = Bindings.progress(n, data)
+                    val side = minOf(heightPx, widthPx).coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    val color = Color.parseColor(n.color)
+                    val bounds = RectF(side * 0.12f, side * 0.12f, side * 0.88f, side * 0.88f)
+                    val stroke = side * 0.10f
+                    val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = stroke
+                        strokeCap = Paint.Cap.ROUND
+                        this.color = Color.argb(0x40, Color.red(color), Color.green(color), Color.blue(color))
+                    }
+                    canvas.drawArc(bounds, WidgetNodeRules.GAUGE_START_DEGREES, WidgetNodeRules.GAUGE_MAX_SWEEP, false, track)
+                    val sweep = WidgetNodeRules.gaugeSweep(value)
+                    if (sweep > 0f) {
+                        val progress = Paint(track).apply { this.color = color }
+                        canvas.drawArc(bounds, WidgetNodeRules.GAUGE_START_DEGREES, sweep, false, progress)
+                    }
+                    setImageViewBitmap(R.id.node, bitmap)
+                    setContentDescription(R.id.node, "$value%")
+                }
+                NodeType.CHART -> {
+                    val raw = if (n.binding == Binding.DATA) data.value(n.source, n.field) ?: n.fallback else null
+                    val series = WidgetNodeRules.parseSeries(raw)
+                    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                    val density = context.resources.displayMetrics.density
+                    val inset = 2f * density
+                    val points = WidgetNodeRules.polyline(series, widthPx.toFloat(), heightPx.toFloat(), inset)
+                    val strokeWidth = maxOf(2f, 1.5f * density)
+                    val color = Color.parseColor(n.color)
+                    val canvas = Canvas(bitmap)
+                    if (points.size == 1) {
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.FILL
+                            this.color = color
+                        }
+                        val (x, y) = points[0]
+                        canvas.drawCircle(x, y, strokeWidth, paint)
+                    } else if (points.size > 1) {
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE
+                            this.strokeWidth = strokeWidth
+                            strokeJoin = Paint.Join.ROUND
+                            strokeCap = Paint.Cap.ROUND
+                            this.color = color
+                        }
+                        val path = Path()
+                        path.moveTo(points[0].first, points[0].second)
+                        for (i in 1 until points.size) path.lineTo(points[i].first, points[i].second)
+                        canvas.drawPath(path, paint)
+                    }
+                    setImageViewBitmap(R.id.node, bitmap)
+                    val last = series.lastOrNull()
+                    val label = when {
+                        last == null -> "暂无数据"
+                        last == last.toLong().toDouble() -> last.toLong().toString()
+                        else -> last.toString()
+                    }
+                    setContentDescription(R.id.node, label)
+                }
             }
         }
     }
+
+    /** Upper bound of the encoded image snapshot read for one IMAGE node. */
+    private const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+
+    /**
+     * Both decode passes read the same bounded byte snapshot: reopening a content URI could hand back
+     * different content each time, which would let the inSampleSize budget computed on a small first
+     * pass be bypassed by a huge second pass.
+     */
+    private fun imageBitmap(context: Context, uriString: String, widthPx: Int, heightPx: Int): Bitmap? {
+        return try {
+            val uri = Uri.parse(uriString)
+            val opened = context.contentResolver.openInputStream(uri) ?: resourceStream(context, uri)
+            val bytes = opened?.use { readBounded(it) } ?: return null
+            if (bytes.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            // With inJustDecodeBounds the decode call returns null by contract; success is outWidth > 0.
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+            val sample = WidgetNodeRules.decodeSampleSize(srcW, srcH, widthPx, heightPx)
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val src = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+            try {
+                val decodedW = src.width
+                val decodedH = src.height
+                if (decodedW <= 0 || decodedH <= 0) return null
+                val scale = maxOf(widthPx.toFloat() / decodedW, heightPx.toFloat() / decodedH)
+                val dstW = decodedW * scale
+                val dstH = decodedH * scale
+                val left = (widthPx - dstW) / 2f
+                val top = (heightPx - dstH) / 2f
+                val out = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                Canvas(out).drawBitmap(src, null, RectF(left, top, left + dstW, top + dstH), paint)
+                return out
+            } finally {
+                if (!src.isRecycled) src.recycle()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Returns null when the stream is longer than [MAX_IMAGE_BYTES] so oversized images are dropped, not buffered. */
+    private fun readBounded(stream: InputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > MAX_IMAGE_BYTES) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun resourceStream(context: Context, uri: Uri): InputStream? {
+        if (!uri.scheme.equals("android.resource", ignoreCase = true)) return null
+        val segments = uri.pathSegments
+        if (segments.size < 2) return null
+        val id = context.resources.getIdentifier(segments[1].substringBeforeLast('.'), segments[0], uri.authority)
+        return if (id != 0) context.resources.openRawResource(id) else null
+    }
+
     private fun dp(context: Context, v: Int) = (context.resources.displayMetrics.density * v).toInt()
+    private fun dp(context: Context, v: Float) = (context.resources.displayMetrics.density * v).toInt()
 }
