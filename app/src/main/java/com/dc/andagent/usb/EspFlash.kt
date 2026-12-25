@@ -312,6 +312,25 @@ object EspReset {
     )
 }
 
+/** 进 bootloader 的复位策略：AUTO 按 VID:PID 选（S3 内置 USB-JTAG 走 USB_JTAG，其余 classic）。 */
+enum class EspResetMode { AUTO, CLASSIC, USB_JTAG }
+
+/** 多镜像烧录的单张输入镜像。 */
+data class EspImageInput(val name: String, val offset: Int, val data: ByteArray)
+
+/** 多镜像烧录中单张镜像的结果。 */
+data class EspImageFlashResult(
+    val name: String, val offset: Int, val bytes: Int, val blocks: Int,
+    val md5: String, val verified: Boolean, val elapsedMs: Long,
+)
+
+/** 多镜像一次会话烧录的总结果。 */
+data class EspFlashManyResult(
+    val chip: String, val chipId: Int?, val images: List<EspImageFlashResult>,
+    val totalBytes: Int, val elapsedMs: Long, val loader: String,
+    val resetMode: String, val flashSizeBytes: Int, val warnings: List<String>,
+)
+
 data class EspChip(val name: String, val chipId: Int?)
 
 data class EspFlashResult(
@@ -373,7 +392,17 @@ class EspFlasher(
     private val setBaud: ((Int) -> Unit)? = null,   // 切换串口波特率（android 侧在 session.lock 下 applyBaud）
     private val initialBaud: Int? = null,           // open 时波特率（结束后恢复）
     private val stubProvider: ((EspChip) -> EspStub?)? = null,  // 按芯片取已打包的 stub（android 侧读 assets）
+    private val vidPid: Pair<Int, Int>? = null,                 // USB VID:PID，AUTO 复位策略依据（303A:1001 → USB_JTAG）
+    private val onProgress: ((imageIndex: Int, imageCount: Int, imageName: String, written: Int, total: Int) -> Unit)? = null,
 ) {
+    companion object {
+        private val USB_JTAG_VID_PID = 0x303A to 0x1001          // ESP32-S3 内置 USB-Serial/JTAG
+        private const val MANY_SYNC_TIMEOUT_MS = 250             // lume-app syncTimeoutMs=250（驱动串口噪声容忍）
+        private const val MANY_NO_RESET_SYNC_ATTEMPTS = 3        // lume-app flashOnChannel:76
+        private const val MANY_RESET_SYNC_ATTEMPTS = 12          // lume-app syncAttempts=12
+        private const val MANY_RESET_SETTLE_MS = 200L            // lume-app enterBootloader:130
+        private const val DEFAULT_FLASH_SIZE = 16 * 1024 * 1024  // Lume 2.16 板为 16MB
+    }
     private val slip = SlipReader()
 
     /** 全流程：返回结构化结果供工具层拼 JSON。loader="stub"|"rom" 标明实际生效的加载器。 */
@@ -513,6 +542,246 @@ class EspFlasher(
         return EspFlashResult(chip.name, chip.chipId, null, offset, data.size, numBlocks,
             expected, verified, elapsedMs, warning, effectiveBaud, source,
             loader = if (isStub) "stub" else "rom")
+    }
+
+    /**
+     * 多镜像一次会话烧录（Lume 整包路径）：连接 → detectChip → [stub] → [CHANGE_BAUDRATE] →
+     * ROM: SPI_ATTACH/SPI_SET_PARAMS → 逐镜像 FLASH_BEGIN/DATA(+stub FLASH_END)/MD5 →
+     * 收尾 FLASH_END(reboot=true) → 恢复波特率 → 硬复位。
+     *
+     * 与现有 flash() 并行的独立流程，既有单镜像命令顺序与返回值语义完全不变。
+     * 协议对齐 esptool 4.13（cmds.py:684-800：仅 stub 每镜像 flash_finish(reboot=False)，
+     * ROM 跳过 flash_finish；每镜像 flash_md5sum）与 lume-app 真机成功路线
+     * （LumeUsbFlasher.kt:66-105 无复位先 SYNC→失败才复位→多镜像间不复位→末尾统一硬复位）。
+     */
+    fun flashMany(
+        images: List<EspImageInput>,
+        flashSizeBytes: Int? = null,
+        baud: Int? = null,
+        resetMode: EspResetMode = EspResetMode.AUTO,
+    ): EspFlashManyResult {
+        require(images.isNotEmpty()) { "镜像列表不能为空" }
+        val start = System.nanoTime()
+        val warnings = mutableListOf<String>()
+        val appliedReset = connectMany(resetMode)
+        val chip = detectChip()
+        if (chip.name == "UNKNOWN") warnings += "未知芯片，按 ESP32 家族流程继续"
+        val isEsp8266 = chip.name == "ESP8266"
+        val romExtended = !isEsp8266 && chip.name != "ESP32"
+
+        // Stub 装载失败自动降级 ROM（与 flash() 一致），不终止整包流程。
+        var isStub = false
+        if (stubProvider != null) {
+            val stub = runCatching { stubProvider!!(chip) }.getOrNull()
+            if (stub != null) {
+                try {
+                    loadStub(stub)
+                    isStub = true
+                } catch (e: EspFlashException) {
+                    warnings += "stub 下载/启动失败，已降级 ROM 模式：${e.message}"
+                    runCatching { connectMany(resetMode, allowNoReset = false) }
+                    isStub = false
+                }
+            }
+        }
+
+        var effectiveBaud = initialBaud
+        val targetBaud = baud?.takeIf { it > 0 && it != initialBaud && setBaud != null && initialBaud != null }
+        if (targetBaud != null) {
+            try {
+                val secondArg = if (isStub) (initialBaud ?: 0) else 0
+                val buf = ByteArray(8)
+                EspFlashCodec.putLe32(buf, 0, targetBaud)
+                EspFlashCodec.putLe32(buf, 4, secondArg)
+                checkCommand(EspCmd.CHANGE_BAUDRATE, buf)
+                setBaud!!(targetBaud)
+                sleepMs(50)
+                effectiveBaud = targetBaud
+            } catch (e: Exception) {
+                initialBaud?.let { runCatching { setBaud!!(it) } }
+                effectiveBaud = initialBaud
+                warnings += "baud 切换失败已降级"
+            }
+        }
+
+        val sizeBytes = flashSizeBytes ?: resolveFlashSize(images, warnings)
+        // stub 启动时已自行初始化 SPI flash（esptool/cmds.py:2088 的 SPI_ATTACH 仅 ROM 分支）。
+        if (!isEsp8266 && !isStub) {
+            checkCommand(EspCmd.SPI_ATTACH, EspFlashCodec.spiAttachParams())
+            checkCommand(EspCmd.SPI_SET_PARAMS, EspFlashCodec.spiSetParams(sizeBytes))
+        }
+
+        val ordered = images.sortedBy { it.offset }
+        val results = ArrayList<EspImageFlashResult>(ordered.size)
+        for ((idx, img) in ordered.withIndex()) {
+            val imgStart = System.nanoTime()
+            try {
+                val aligned = EspFlashCodec.alignImage(img.data, img.offset)
+                val data = aligned.data
+                val alignedOffset = aligned.offset
+                val writeSize = if (isStub) EspCmd.STUB_FLASH_WRITE_SIZE else EspCmd.FLASH_WRITE_SIZE
+                val numBlocks = (data.size + writeSize - 1) / writeSize
+                val eraseSize = if (isEsp8266 && !isStub)
+                    EspFlashCodec.esp8266EraseSize(alignedOffset, data.size) else data.size
+                // ROM 擦除超时：esptool/loader.py:1188-1193 的 40s/MB 与 lume-app L206 的
+                // 15000+25ms/KB 取大（后者在无响应重试上更充裕）；stub 用 DEFAULT_TIMEOUT。
+                val beginTimeout = if (isStub) EspCmd.DEFAULT_TIMEOUT_MS else maxOf(
+                    EspFlashCodec.timeoutPerMb(EspCmd.ERASE_REGION_TIMEOUT_PER_MB_SEC, data.size),
+                    15000 + (data.size / 1024) * 25,
+                )
+                val beginExtended = isStub || romExtended
+                checkCommand(
+                    EspCmd.FLASH_BEGIN,
+                    EspFlashCodec.flashBeginParams(eraseSize, numBlocks, alignedOffset, beginExtended, writeSize),
+                    timeoutMs = beginTimeout,
+                )
+
+                var written = 0
+                for (seq in 0 until numBlocks) {
+                    val block = ByteArray(writeSize) { 0xFF.toByte() }
+                    val src = seq * writeSize
+                    val len = minOf(writeSize, data.size - src)
+                    data.copyInto(block, 0, src, src + len)
+                    val payload = EspFlashCodec.flashDataHeader(writeSize, seq) + block
+                    var lastErr: EspFlashException? = null
+                    for (attempt in 0 until EspCmd.WRITE_BLOCK_ATTEMPTS) {
+                        try {
+                            checkCommand(EspCmd.FLASH_DATA, payload, chk = EspFlashCodec.checksum(block))
+                            lastErr = null
+                            break
+                        } catch (e: EspFlashException) {
+                            lastErr = e
+                            if (attempt < EspCmd.WRITE_BLOCK_ATTEMPTS - 1) {
+                                sleepMs(EspCmd.WRITE_BLOCK_RETRY_DELAY_MS.toLong())
+                            }
+                        }
+                    }
+                    if (lastErr != null) {
+                        throw EspFlashException("块 $seq/$numBlocks 写入失败（重试 ${EspCmd.WRITE_BLOCK_ATTEMPTS} 次）：${lastErr.message}")
+                    }
+                    written += len
+                    if (onProgress != null && ((seq + 1) % 100 == 0 || seq + 1 == numBlocks)) {
+                        onProgress!!(idx, ordered.size, img.name, written, img.data.size)
+                    }
+                }
+
+                // esptool/cmds.py:759-769：仅 stub 每镜像发 flash_finish(reboot=False)；ROM 模式不发。
+                if (isStub) checkCommand(EspCmd.FLASH_END, EspFlashCodec.flashEndParams(reboot = false))
+
+                val expected = EspFlashCodec.md5Hex(data)
+                val md5RespLen = if (isStub) EspCmd.MD5_RESP_DATA_LEN_STUB else EspCmd.MD5_RESP_DATA_LEN_ROM
+                val md5Timeout = EspFlashCodec.timeoutPerMb(EspCmd.MD5_TIMEOUT_PER_MB_SEC, data.size)
+                val reply = checkCommand(
+                    EspCmd.SPI_FLASH_MD5,
+                    EspFlashCodec.md5Params(alignedOffset, data.size),
+                    respDataLen = md5RespLen,
+                    timeoutMs = md5Timeout,
+                )
+                val got = if (isStub) EspFlashCodec.hex(reply.data)
+                    else String(reply.data, Charsets.US_ASCII).lowercase()
+                val verified = got == expected
+                // 与现有 esp_flash 语义一致：MD5 不匹配不中断烧录，如实记 verified=false 并在 warnings 标注。
+                if (!verified) {
+                    warnings += "镜像 ${img.name} (0x${img.offset.toString(16)}) MD5 校验失败：期望 $expected，实际 $got"
+                }
+                results += EspImageFlashResult(
+                    img.name, img.offset, img.data.size, numBlocks, expected, verified,
+                    (System.nanoTime() - imgStart) / 1_000_000,
+                )
+            } catch (e: EspFlashException) {
+                throw EspFlashException("镜像 ${img.name} (0x${img.offset.toString(16)}) 烧录失败：${e.message}")
+            }
+        }
+
+        // 收尾：一次 FLASH_END(reboot=true) 退出下载模式，再硬复位保证新固件启动。
+        checkCommand(EspCmd.FLASH_END, EspFlashCodec.flashEndParams(reboot = true))
+        if (effectiveBaud != initialBaud) {
+            initialBaud?.let { orig ->
+                if (runCatching { setBaud!!(orig) }.isFailure) warnings += "恢复原波特率失败"
+            }
+        }
+        applyReset(EspReset.hardReset())
+        return EspFlashManyResult(
+            chip = chip.name,
+            chipId = chip.chipId,
+            images = results,
+            totalBytes = results.sumOf { it.bytes },
+            elapsedMs = (System.nanoTime() - start) / 1_000_000,
+            loader = if (isStub) "stub" else "rom",
+            resetMode = appliedReset,
+            flashSizeBytes = sizeBytes,
+            warnings = warnings,
+        )
+    }
+
+    /** flash 容量：显式参数优先 → bootloader 头第 3 字节高 4 位 → 默认 16MB + warning。 */
+    private fun resolveFlashSize(images: List<EspImageInput>, warnings: MutableList<String>): Int {
+        val boot = images.firstOrNull { it.offset == 0 && it.data.size >= 4 }
+        if (boot == null) {
+            warnings += "未提供 bootloader，flash 容量按 16MB 处理"
+            return DEFAULT_FLASH_SIZE
+        }
+        val code = (boot.data[3].toInt() ushr 4) and 0xF
+        val mb = when (code) {
+            0 -> 1; 1 -> 2; 2 -> 4; 3 -> 8; 4 -> 16; 5 -> 32
+            else -> throw EspFlashException("bootloader flash 容量编码不支持：0x${code.toString(16)}")
+        }
+        return mb * 1024 * 1024
+    }
+
+    /**
+     * 多镜像路径连接：先「不复位」试 SYNC 3 次（板子可能已手动进下载模式）→
+     * 失败后按策略施加复位（AUTO 按 vidPid 选首选，首选全失败换另一种）再 12 次短超时 SYNC。
+     * 每次失败 catch Throwable（驱动 IOException 不能漏出去终止复位路径，见 lume-app L148-156）。
+     */
+    private fun connectMany(mode: EspResetMode, allowNoReset: Boolean = true): String {
+        var lastErr = ""
+        if (allowNoReset) {
+            repeat(MANY_NO_RESET_SYNC_ATTEMPTS) { attempt ->
+                try {
+                    drainInput()
+                    command(EspCmd.SYNC, EspFlashCodec.syncPayload(), timeoutMs = MANY_SYNC_TIMEOUT_MS)
+                    drainExtraSyncResponses()
+                    return "none"
+                } catch (t: Throwable) {
+                    lastErr = "无复位 SYNC ${attempt + 1}/$MANY_NO_RESET_SYNC_ATTEMPTS：${t.message ?: t.javaClass.simpleName}"
+                    sleepMs(50)
+                }
+            }
+        }
+        val strategies: List<EspResetMode> = when (mode) {
+            EspResetMode.AUTO -> if (vidPid == USB_JTAG_VID_PID)
+                listOf(EspResetMode.USB_JTAG, EspResetMode.CLASSIC)
+            else listOf(EspResetMode.CLASSIC, EspResetMode.USB_JTAG)
+            EspResetMode.CLASSIC -> listOf(EspResetMode.CLASSIC)
+            EspResetMode.USB_JTAG -> listOf(EspResetMode.USB_JTAG)
+        }
+        for (strategy in strategies) {
+            applyReset(if (strategy == EspResetMode.USB_JTAG) EspReset.usbJtagSerialReset()
+                else EspReset.enterBootloader(EspReset.CLASSIC_RESET_DELAY_MS))
+            sleepMs(MANY_RESET_SETTLE_MS)
+            repeat(MANY_RESET_SYNC_ATTEMPTS) { attempt ->
+                try {
+                    drainInput()
+                    command(EspCmd.SYNC, EspFlashCodec.syncPayload(), timeoutMs = MANY_SYNC_TIMEOUT_MS)
+                    drainExtraSyncResponses()
+                    return if (strategy == EspResetMode.USB_JTAG) "usb_jtag" else "classic"
+                } catch (t: Throwable) {
+                    lastErr = "${strategy.name} SYNC ${attempt + 1}/$MANY_RESET_SYNC_ATTEMPTS：${t.message ?: t.javaClass.simpleName}"
+                    sleepMs(50)
+                }
+            }
+        }
+        throw EspFlashException("无法连接 ROM bootloader：$lastErr")
+    }
+
+    /** 非阻塞消费串口缓冲（ROM boot log / 迟到 SYNC 应答），短超时避免拖慢重试。 */
+    private fun drainInput() {
+        val buf = ByteArray(4096)
+        repeat(8) {
+            val n = try { io.read(buf, 20) } catch (t: Throwable) { return }
+            if (n <= 0) return
+        }
     }
 
     /** 芯片识别：GET_SECURITY_INFO(chip_id) → 12B(S2) → READ_REG magic → 未知但继续。 */
