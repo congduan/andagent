@@ -21,6 +21,7 @@ import { Icon, type IconName } from "./icons";
 import { appConfirm } from "./ConfirmDialog";
 import { loadConfirmMode, setConfirmMode, type ConfirmMode } from "./confirmMode";
 import { ModelFields } from "./ModelFields";
+import { ModelProfiles } from "./ModelProfiles";
 import { SettingsHead } from "./SettingsHead";
 import { CameraShutterPage } from "./CameraShutterPage";
 import { showError, showResult, showSuccess } from "./toast";
@@ -153,6 +154,20 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   const { t, mode, language } = useI18n();
   const [draft, setDraft] = useState<Settings>(settings);
   useEffect(() => { setDraft(prev => !hasSavedSystemPrompt() && isDefaultSystemPrompt(prev.systemPrompt) ? { ...prev, systemPrompt: defaultSystemPrompt() } : prev); }, [language]);
+  // R151 F2: 对话内切换模型会把新三元组经 App 的 settings prop 传下来；设置页还开着时
+  // 若用户没动过这三个字段（draft 三元组仍等于上一次的 settings），同步到草稿，避免点
+  // 保存把旧三元组写回原生；用户正在编辑（draft 已被改过）时绝不用 incoming 覆盖。
+  const settingsTripleRef = useRef({ model: settings.model, baseUrl: settings.baseUrl, apiKey: settings.apiKey });
+  useEffect(() => {
+    const prev = settingsTripleRef.current;
+    const next = { model: settings.model, baseUrl: settings.baseUrl, apiKey: settings.apiKey };
+    if (prev.model === next.model && prev.baseUrl === next.baseUrl && prev.apiKey === next.apiKey) return;
+    settingsTripleRef.current = next;
+    setDraft((d) => {
+      const dirty = d.model !== prev.model || d.baseUrl !== prev.baseUrl || d.apiKey !== prev.apiKey;
+      return dirty ? d : { ...d, ...next };
+    });
+  }, [settings.model, settings.baseUrl, settings.apiKey]);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
   const [confirmMode, updateConfirmMode] = useState<ConfirmMode>(() => loadConfirmMode());
   const [termuxStatus, setTermuxStatus] = useState(() => getTermuxStatus());
@@ -527,9 +542,18 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   // ===== 各子页内容 =====
   // 与首次启动向导共用同一份 ModelFields（服务商卡片 + Base URL / Key / 模型 + 拉取列表）。
   const modelPage = sub(t("modelSettings"),
-    <div className="settings-card settings-card-form">
-      <ModelFields settings={draft} onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))} />
-    </div>,
+    <>
+      <div className="settings-card settings-card-form">
+        <ModelFields settings={draft} onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))} />
+      </div>
+      {/* R151: 模型档案（secure/model_profiles）——新增/删除/使用，切换走 model_switch 工具。 */}
+      {section(t("modelProfiles"), (
+        <ModelProfiles
+          settings={settings}
+          onSwitched={(next) => { setDraft(next); onSave(next); }}
+        />
+      ))}
+    </>,
     <>
       <button type="button" className="btn-ghost" onClick={onModelSetup}>{t("modelTestSave")}</button>
       <button type="button" className="btn-primary" onClick={save}>{t("save")}</button>

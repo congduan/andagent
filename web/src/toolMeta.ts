@@ -271,6 +271,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // R87c: 屏幕增强刀（screen_lock_now 破坏性，与 Kotlin destructive 对齐；display_mode 非破坏性）
   screen_lock_now: { label: "立即锁屏", labelEn: "Lock screen", icon: "lock", destructive: true },
   display_mode: { label: "显示模式", labelEn: "Display mode", icon: "smartphone", destructive: false },
+  // R151: 对话内切换大模型（非破坏性：只改当前设置三元组 + 自动备份原配置）。
+  model_switch: { label: "切换模型", labelEn: "Switch model", icon: "zap", destructive: false },
   // R148: BLE 温湿度计广播监控（只读工具，不标 destructive）。
   thermo_scan: { label: "温湿度扫描", labelEn: "Thermo scan", icon: "thermometer" },
   thermo_status: { label: "温湿度状态", labelEn: "Thermo status", icon: "activity" },

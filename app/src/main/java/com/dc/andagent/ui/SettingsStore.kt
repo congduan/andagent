@@ -183,6 +183,33 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("model", DEFAULT_MODEL)!!
         set(value) = prefs.edit().putString("model", value).apply()
 
+    /**
+     * R151: 原子写回 model/baseUrl/apiKey 三元组——同一个 Editor 一次提交。
+     * 供 model_switch 切换使用：并发下不会出现「新端点配旧 key」的撕裂组合
+     * （逐字段 setter 是三次独立 edit/apply 提交）。[synchronized] 同实例内串行。
+     */
+    @Synchronized
+    fun applyModelTriple(model: String, baseUrl: String, apiKey: String) {
+        prefs.edit()
+            .putString("model", model)
+            .putString("base_url", baseUrl)
+            .putString("api_key", apiKey)
+            .apply()
+    }
+
+    /**
+     * R151: 三元组原子快照——一次 `prefs.all` 取同一份内存快照，避免三次独立 getter
+     * 之间被 [applyModelTriple] 插入而读到「新 model + 旧 key」的撕裂组合。
+     */
+    @Synchronized
+    fun modelTriple(): Triple<String, String, String> {
+        val all = prefs.all
+        val model = (all["model"] as? String) ?: DEFAULT_MODEL
+        val baseUrl = (all["base_url"] as? String) ?: DEFAULT_BASE_URL
+        val apiKey = (all["api_key"] as? String) ?: DEFAULT_API_KEY
+        return Triple(model, baseUrl, apiKey)
+    }
+
     /** 图片输入模式："auto"（按模型名探测）| "on" | "off"。 */
     var visionMode: String
         get() = prefs.getString("vision_mode", "auto")!!

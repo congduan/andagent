@@ -985,6 +985,14 @@ export default function App() {
     engine.setSettings(settings);
   }, [engine, settings]);
 
+  // R151 F2: 对话内切换模型（model_switch）后原生三元组已变，引擎经此回调把新设置推回
+  // App 的 settings state → 命中上面的 effect 重装 LLM 代理并同步引擎 → 设置页草稿不再
+  // 停留在旧值（否则用户随后点保存会把旧三元组写回原生，切换被撤销）。
+  useEffect(() => {
+    engine.setSettingsListener((next) => setSettings(next));
+    return () => engine.setSettingsListener(null);
+  }, [engine]);
+
   // Deep links: andagent://send?prompt=...&auto=1 (external apps / widgets).
   useEffect(() => {
     const handle = (detail: DeeplinkDetail | null) => {

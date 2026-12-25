@@ -592,6 +592,38 @@ export function loadSettings(): Settings {
   }
 }
 
+/**
+ * F7: 严格读取当前设置——与 [loadSettings] 不同，原生读取/解析失败时返回 null
+ * 而不是静默回落 DEFAULT_SETTINGS。对话内切换模型后引擎用它刷新运行配置：
+ * 若原生已切换但这里拿到空配置，必须如实报错（「原生已切换，刷新失败」），
+ * 不能把引擎刷成空 model/baseUrl/apiKey 后假装切换成功。
+ *
+ * 无 bridge（浏览器预览）时沿用 localStorage 逻辑（与 loadSettings 等价）。
+ */
+export function loadSettingsStrict(): Settings | null {
+  const b = bridge();
+  if (!b) return loadSettings();
+  let parsed: Partial<Settings>;
+  try {
+    const raw = b.getSettings();
+    if (typeof raw !== "string" || !raw) return null;
+    const obj: unknown = JSON.parse(raw);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    parsed = obj as Partial<Settings>;
+  } catch {
+    return null;
+  }
+  if (typeof parsed.model !== "string" || !parsed.model.trim()) return null;
+  if (typeof parsed.baseUrl !== "string" || !parsed.baseUrl.trim()) return null;
+  if (parsed.apiKey != null && typeof parsed.apiKey !== "string") return null;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...parsed,
+    apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+    systemPrompt: !parsed.systemPrompt || isDefaultSystemPrompt(parsed.systemPrompt) ? defaultSystemPrompt() : parsed.systemPrompt,
+  };
+}
+
 export function persistSettings(settings: Settings): void {
   const b = bridge();
   if (b) {

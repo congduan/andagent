@@ -16,6 +16,8 @@ vi.mock("./agent", async (importOriginal) => ({
       return () => { state.notify = () => {}; };
     };
     setSettings() {}
+    // R151: App 挂载时注册设置变更回调（对话内 model_switch 后同步 React state）
+    setSettingsListener() {}
   },
 }));
 vi.mock("./Markdown", () => ({ MarkdownText: () => null }));

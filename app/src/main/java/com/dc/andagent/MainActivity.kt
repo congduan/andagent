@@ -80,6 +80,10 @@ import com.dc.andagent.tools.ScriptFsTool
 import com.dc.andagent.tools.CronTool
 import com.dc.andagent.tools.SqliteTool
 import com.dc.andagent.tools.KvTool
+import com.dc.andagent.tools.ModelProfile
+import com.dc.andagent.tools.ModelProfileStore
+import com.dc.andagent.tools.ModelSettingsPort
+import com.dc.andagent.tools.ModelSwitchTool
 import com.dc.andagent.tools.KV_TOOLS
 import com.dc.andagent.tools.SHORTCUT_TOOLS
 import com.dc.andagent.tools.ShortcutTool
@@ -708,6 +712,23 @@ class MainActivity : ComponentActivity() {
         )
         // R87c: display_mode（刷新率/HDR 读取 + 窗口级刷新率切换）。
         tools.put("display_mode", DisplayModeTool(appContext) { this })
+        // R151: 对话内切换大模型（model_switch：列档案/切换/当前；档案存 secure/model_profiles 加密）。
+        tools[ModelSwitchTool.TOOL_NAME] = ModelSwitchTool(
+            ModelProfileStore(liveKv),
+            object : ModelSettingsPort {
+                // F6: 一次 prefs.all 快照读三元组（三次 getter 之间可能被并发切换插入）。
+                override fun current(): ModelProfile {
+                    val (model, baseUrl, apiKey) = settingsStore.modelTriple()
+                    return ModelProfile("", model, baseUrl, apiKey)
+                }
+
+                override fun apply(model: String, baseUrl: String, apiKey: String) {
+                    // R151 review 必修：三字段同一 Editor 一次提交，避免并发下撕裂三元组。
+                    settingsStore.applyModelTriple(model, baseUrl, apiKey)
+                }
+            },
+            ModelSwitchTool.TOOL_NAME,
+        )
         tools.putAll(IR_TOOLS.associateWith { IrTool(appContext, it) })
         // R113: 内置红外码表（assets/ir/ir-codes.json + ir_codes KV 用户码）。
         tools.putAll(IR_CODE_TOOLS.associateWith { IrCodeTool(appContext, liveKv, it) })

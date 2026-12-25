@@ -599,10 +599,10 @@ class AgentBridge(
     }
 
     /**
-     * R96: 设置页专用 secure 通道（仅 R96 搜索引擎配置页调用）。只放行
-     * kv_get/kv_set 的 secure/engines 单键读写，其余 secure 操作与工具名一律拒绝；
-     * 与 [kvCall]（全拒）严格分离，避免 canvas/live iframe 的 RPC 转发借道读写
-     * 敏感配置。响应形状与 kv_get/kv_set 完全一致。
+     * R96: 设置页专用 secure 通道（R96 搜索引擎配置页 + R151 模型档案页调用）。只放行
+     * kv_get/kv_set 的 secure/engines 与 secure/model_profiles 单键读写，其余 secure
+     * 操作与工具名一律拒绝；与 [kvCall]（全拒）严格分离，避免 canvas/live iframe 的
+     * RPC 转发借道读写敏感配置。响应形状与 kv_get/kv_set 完全一致。
      *
      * R96 review 必修项：@JavascriptInterface 会把 AndroidBridge 注入所有 iframe，
      * 模型生成代码可直接调本方法读含 Google CSE key 的 secure/engines 配置或
@@ -611,6 +611,9 @@ class AgentBridge(
      * 访问权、跨源同理，读不到该值）。token 校验在函数入口完成，不符立即拒绝；
      * 通过后从 args 移除该键，避免 KvTool 收到未知参数，再走 namespace/key 校验
      * 与 executeWithSecureAccess。不新增任何暴露 token 的 @JavascriptInterface。
+     *
+     * R151：白名单扩到 `model_profiles`（模型档案含 api key，与 engines 同等敏感，
+     * 同样只走主帧凭证通道，kv_* 工具与 canvas/live iframe 均不可达）。
      */
     @JavascriptInterface
     fun kvSettingCall(name: String, raw: String): String {
@@ -622,10 +625,11 @@ class AgentBridge(
         if (token == null || !MessageDigest.isEqual(token.toByteArray(), settingToken.toByteArray()))
             return "ERROR: 设置通道凭证无效"
         val args = JsonObject(parsed.filterKeys { it != "__token" })
-        if (args.strArg("namespace") != "secure" || args.strArg("key") != "engines" || args["items_json"] != null)
-            return "ERROR: 设置通道仅限 secure/engines 单键读写"
+        val key = args.strArg("key")
+        if (args.strArg("namespace") != "secure" || key == null || key !in SETTING_KV_KEYS || args["items_json"] != null)
+            return "ERROR: 设置通道仅限 secure/engines 与 secure/model_profiles 单键读写"
         return runCatching {
-            runBlocking { tool.executeWithSecureAccess(args) { key -> key == "engines" } }
+            runBlocking { tool.executeWithSecureAccess(args) { k -> k == key } }
         }.getOrElse { "ERROR: ${it.message}" }
     }
 
@@ -1485,6 +1489,12 @@ class AgentBridge(
     }
 
     companion object {
+        /**
+         * R96/R151: [kvSettingCall] 唯一放行的两个 secure 键白名单。
+         * engines = 自定义搜索引擎配置；model_profiles = 模型档案（含 api key）。
+         */
+        internal val SETTING_KV_KEYS = setOf("engines", "model_profiles")
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val HOP_BY_HOP = setOf(
             "host", "content-length", "connection", "transfer-encoding",
