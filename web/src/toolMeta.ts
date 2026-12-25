@@ -202,6 +202,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // R123 ①: ESP32 烧录（icon 用现有取值；esp_flash 破坏性，触发确认闸）。
   esp_flash: { label: "ESP32 烧录", labelEn: "ESP32 flash", icon: "download", destructive: true },
   esp_monitor: { label: "ESP32 监视器", labelEn: "ESP32 monitor", icon: "monitor" },
+  // R153: Lume 整包固件检测与烧录（复用现有图标）。
+  lume_firmware_inspect: { label: "固件检测", labelEn: "Inspect firmware", icon: "package" },
+  lume_flash: { label: "Lume 烧录", labelEn: "Lume flash", icon: "download", destructive: true },
   usb_midi: { label: "USB MIDI", labelEn: "USB MIDI", icon: "music" },
   // R74 收口刀: BLE GATT / SPP / USB bulk（与 Kotlin destructive 对齐；destructive 为工具级，含写动作的工具整体过确认闸）
   ble_gatt: { label: "BLE GATT", labelEn: "BLE GATT", icon: "bluetooth", destructive: true },
