@@ -297,12 +297,10 @@ object EspReset {
 
     /**
      * USB-Serial-JTAG 复位（内部 USB 桥，C3/S3/C6/P4 等）：
-     * 逐条对照 esptool.js reset.ts:111-127 UsbJtagSerialReset.reset() 与
-     * esp_pylib serial_reset.py:380-391 usb_jtag_bootloader_reset()：
-     *  (DTR=H,RTS=H) idle 100ms → (DTR=L,RTS=H) 置 IO0 100ms →
-     *  (DTR=H,RTS=L) 复位 100ms → (DTR=H,RTS=H) 出复位。
-     * 本实现只把它作为纯数据提供；工具层仍走 classic（选择 USB-JTAG 需 VID/PID，
-     * 而 Kotlin USB 通道零改动，不引入新参数），战报登记该未接线边界。
+     * 逐条对照 esptool/reset.py:124-142 USBJTAGSerialReset.reset() 与
+     * lume-app/LumeUsbFlasher.kt:108-131 enterBootloader（忽略 Windows usbser.sys 的重复写控制线）：
+     *  (F,F)@100ms idle → (T,F)@100ms 置 IO0 → (F,T)@100ms 复位 → (F,F) 出复位。
+     * R153 起由 EspFlasher.flashMany 在 AUTO 且 vidPid=303A:1001 时接线调用。
      */
     fun usbJtagSerialReset(): List<Step> = listOf(
         Step(dtr = false, rts = false, sleepAfterMs = USB_JTAG_SETTLE_MS),
