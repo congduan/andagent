@@ -25,6 +25,7 @@ import { ModelProfiles } from "./ModelProfiles";
 import { SettingsHead } from "./SettingsHead";
 import { CameraShutterPage } from "./CameraShutterPage";
 import { LumeFlashPage } from "./LumeFlashPage";
+import { LocalModelPage } from "./LocalModelPage";
 import { showError, showResult, showSuccess } from "./toast";
 
 type Props = {
@@ -46,7 +47,7 @@ type Props = {
 export type SettingsPage =
   | "home" | "model" | "prompt" | "appearance" | "memory" | "automation"
   | "ssh" | "skills" | "mcp" | "extensions" | "search" | "storage" | "data" | "about" | "notices"
-  | "camera" | "lumeFlash";
+  | "camera" | "lumeFlash" | "localModel";
 
 type ProjectionStatus = ReturnType<typeof getProjectionStatus>;
 type DevToolsStatus = ReturnType<typeof getDevToolsStatus> | null;
@@ -515,6 +516,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     { key: "extensions", group: "device", icon: "toolbox", tint: "#0ea5e9", title: t("extensionsGroup"), sub: "Termux · DevTools" },
     { key: "camera", group: "device", icon: "camera", tint: "#22c55e", title: t("cameraShutter"), sub: t("cameraShutterSub") },
     { key: "lumeFlash", group: "device", icon: "download", tint: "#0ea5e9", title: t("lumeFlash"), sub: t("lumeFlashSub") },
+    { key: "localModel", group: "device", icon: "brain", tint: "#a855f7", title: t("localModel"), sub: t("localModelSub") },
     { key: "data", group: "device", icon: "bar-chart", tint: "#06b6d4", title: t("dataGroup"), sub: `${t("health")} · ${t("projection")}` },
     { key: "about", group: "other", icon: "info", tint: "#64748b", title: t("about"), sub: `${t("version")} ${getAppVersion()}` },
   ];
@@ -1200,11 +1202,12 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   // 相机快门检测：纯本地工具页，不经过模型对话，一个按钮直读。
   const cameraPage = sub(t("cameraShutter"), <CameraShutterPage />);
   const lumeFlashPage = sub(t("lumeFlash"), <LumeFlashPage />);
+  const localModelPage = sub(t("localModel"), <LocalModelPage />);
 
   const subPages: Record<SettingsPage, React.ReactNode> = {
     home: null, model: modelPage, prompt: promptPage, appearance: appearancePage, memory: memoryPage,
     automation: automationPage, skills: skillsPage, mcp: mcpPage, ssh: sshPage, extensions: extensionsPage,
-    camera: cameraPage, lumeFlash: lumeFlashPage,
+    camera: cameraPage, lumeFlash: lumeFlashPage, localModel: localModelPage,
     search: searchPage, storage: storagePage, data: dataPage, about: aboutPage, notices: noticesPage,
   };
 
