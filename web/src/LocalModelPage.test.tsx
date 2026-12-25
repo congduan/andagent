@@ -7,6 +7,7 @@ vi.mock("./bridge", () => ({ execTool: mocks.execTool }));
 
 import { LocalModelPage } from "./LocalModelPage";
 import { resetLocalModeCacheForTests } from "./localMode";
+import { resetLocalRouteCacheForTests } from "./localRoute";
 
 const RECOMMENDED = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
 
@@ -47,6 +48,7 @@ beforeEach(() => {
   setLanguageMode("zh");
   mocks.execTool.mockReset();
   resetLocalModeCacheForTests();
+  resetLocalRouteCacheForTests();
 });
 
 afterEach(() => {
@@ -54,6 +56,7 @@ afterEach(() => {
   mocks.execTool.mockReset();
   localStorage.clear();
   resetLocalModeCacheForTests();
+  resetLocalRouteCacheForTests();
 });
 
 describe("LocalModelPage", () => {
@@ -71,8 +74,9 @@ describe("LocalModelPage", () => {
     expect(screen.getByText("400.0 MB")).toBeTruthy();
     expect(screen.getByText("1.0 KB")).toBeTruthy();
     expect(mocks.execTool).toHaveBeenCalledWith("llama_status", {});
-    // 诚实边界：路由未接入必须在页面上可见
-    expect(screen.getByText(/尚未接入/)).toBeTruthy();
+    // 诚实边界：路由、端点限制（非逐 token / 忽略 tools / 不改写云端配置）必须在页面上可见
+    expect(screen.getByText(/不是逐 token/)).toBeTruthy();
+    expect(screen.getByText(/三档路由/)).toBeTruthy();
   });
 
   it("未加载模型时提示未加载、生成按钮禁用、空列表提示", async () => {
@@ -457,6 +461,95 @@ describe("LocalModelPage", () => {
       fireEvent.click(box);
       expect(box.checked).toBe(false);
       expect(screen.getByText("保存本地模式开关失败，请重试")).toBeTruthy();
+    } finally {
+      if (previous === undefined) delete w.AndroidBridge;
+      else w.AndroidBridge = previous;
+    }
+  });
+
+  it("三档路由 UI：默认云端选中，三个选项都渲染", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    render(<LocalModelPage />);
+    const cloud = screen.getByRole("radio", { name: "云端大模型（默认）" }) as HTMLInputElement;
+    const local = screen.getByRole("radio", { name: "本地小模型（隐私模式）" }) as HTMLInputElement;
+    const auto = screen.getByRole("radio", { name: "断网自动回落本地" }) as HTMLInputElement;
+    expect(cloud.checked).toBe(true);
+    expect(local.checked).toBe(false);
+    expect(auto.checked).toBe(false);
+  });
+
+  it("三档路由：无原生桥时点击「本地小模型」写镜像且无错误", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    render(<LocalModelPage />);
+    const local = screen.getByRole("radio", { name: "本地小模型（隐私模式）" }) as HTMLInputElement;
+    fireEvent.click(local);
+    expect(local.checked).toBe(true);
+    expect(localStorage.getItem("andagent.local-route")).toBe("local");
+    expect(screen.queryByText("保存路由模式失败，请重试")).toBeNull();
+  });
+
+  it("三档路由：有原生 KV 桥时以 KV 为权威（初值来自 kv_get，点击走 kv_set）", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const w = window as unknown as { AndroidBridge?: unknown };
+    const previous = w.AndroidBridge;
+    w.AndroidBridge = {
+      kvCall: (name: string, argsJson: string) => {
+        const args = JSON.parse(argsJson) as Record<string, unknown>;
+        calls.push({ name, args });
+        if (name === "kv_get") return JSON.stringify({ found: true, value: "auto" });
+        if (name === "kv_set") return JSON.stringify({ ok: true });
+        return "ERROR: unknown";
+      },
+    };
+    try {
+      render(<LocalModelPage />);
+      const auto = screen.getByRole("radio", { name: "断网自动回落本地" }) as HTMLInputElement;
+      expect(auto.checked).toBe(true);
+      fireEvent.click(screen.getByRole("radio", { name: "本地小模型（隐私模式）" }));
+      expect(calls.filter((c) => c.name === "kv_set").pop()?.args).toEqual({
+        namespace: "llm_local",
+        key: "route_mode",
+        value_json: JSON.stringify("local"),
+      });
+      expect(localStorage.getItem("andagent.local-route")).toBe("local");
+    } finally {
+      if (previous === undefined) delete w.AndroidBridge;
+      else w.AndroidBridge = previous;
+    }
+  });
+
+  it("三档路由：kv_set 失败时展示保存失败且选中项不变", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    const w = window as unknown as { AndroidBridge?: unknown };
+    const previous = w.AndroidBridge;
+    w.AndroidBridge = {
+      kvCall: (name: string) => {
+        if (name === "kv_get") return JSON.stringify({ found: true, value: "cloud" });
+        if (name === "kv_set") return JSON.stringify({ ok: false });
+        return "ERROR: unknown";
+      },
+    };
+    try {
+      render(<LocalModelPage />);
+      const cloud = screen.getByRole("radio", { name: "云端大模型（默认）" }) as HTMLInputElement;
+      expect(cloud.checked).toBe(true);
+      fireEvent.click(screen.getByRole("radio", { name: "本地小模型（隐私模式）" }));
+      expect(cloud.checked).toBe(true);
+      expect(screen.getByText("保存路由模式失败，请重试")).toBeTruthy();
+      expect(localStorage.getItem("andagent.local-route")).not.toBe("local");
     } finally {
       if (previous === undefined) delete w.AndroidBridge;
       else w.AndroidBridge = previous;

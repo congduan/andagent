@@ -98,7 +98,7 @@ internal object LlamaServerHost {
             put("sseMode", "post-generation-chunked")
             put("maxTokensCap", LocalLlmWire.MAX_TOKENS_CAP)
             put("promptTokenBudget", LocalLlmWire.MAX_PROMPT_TOKENS)
-            put("hint", "设置→模型→自定义端点：baseUrl 填 baseUrl，API Key 填 apiKey；仅监听 127.0.0.1，应用进程结束即停；三档路由与断网自动回落尚未接入。")
+            put("hint", "设置→模型→自定义端点：baseUrl 填 baseUrl，API Key 填 apiKey；仅监听 127.0.0.1，应用进程结束即停；设置→本地模型 可选三档路由（云端/本地/断网自动回落），本地路由会自动使用本端点。")
         }.toString()
     }
 }

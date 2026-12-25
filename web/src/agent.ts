@@ -11,6 +11,7 @@ import type {
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { cancelAgentWork, execTool, installLLMFetch, isDefaultSystemPrompt, loadSettingsStrict, STOPPED_RESULT, type Settings } from "./bridge";
 import { loadLocalMode, selectLocalModeTools, LOCAL_MODE_TOOL_NAMES } from "./localMode";
+import { isOffline, loadLocalRouteMode, readLocalServerStatus, resolveLocalRoute, type LocalRouteDecision } from "./localRoute";
 import { appConfirm, appRichConfirm, buildDecisionSpec, type DecisionParts } from "./ConfirmDialog";
 import { PERMISSION_GUIDE, PERMISSION_GUIDE_EN } from "./permissionGuide";
 import { currentLanguage } from "./i18n";
@@ -1930,15 +1931,28 @@ export class AgentEngine {
     images: ChatImage[] = [],
   ): Promise<boolean> {
     if (!(await this.waitIdle())) return false;
+    const initialIndex = userMessageIndexFromUiId(uiMessageId);
+    const initialTarget = initialIndex >= 0 ? this.messages[initialIndex] : undefined;
+    if (!initialTarget || initialTarget.role !== "user") return false;
+    const sessionAtStart = this.sessionId;
+    // R80⑤ 历史数组快照：this.messages 的所有写入都是整数组替换（slice / 展开拼接），
+    // 首轮校验通过后若引用变了即说明期间有别的写入（如另一轮编辑重发已完成）。
+    const messagesAtStart = this.messages;
+    // R80⑤ 先求值一次路由（结果传给 send 复用）。路由查询可能等待原生端点状态：
+    // 期间可能切换/删除会话、另一轮 send 已启动、或另一轮编辑重发已跑完（running 已回落
+    // false、sessionId 未变、原下标仍是 user 消息）——求值后必须重新校验会话归属、运行态
+    // 与历史未变（否则会按旧快照截断并覆盖别人的新历史；running 时截断后 send 会直接返回）。
+    const route = await resolveLocalRoute(loadLocalRouteMode(), { offline: isOffline(), readServer: readLocalServerStatus });
+    if (this.running || this.sessionId !== sessionAtStart || this.messages !== messagesAtStart) return false;
     const index = userMessageIndexFromUiId(uiMessageId);
     const target = index >= 0 ? this.messages[index] : undefined;
     if (!target || target.role !== "user") return false;
-    // 没配置模型时不能先截断（否则历史白丢）：交给 send 只写错误提示。
-    if (!isModelConfigured(this.settings)) {
-      await this.send(text, { edited: editing, images });
+    // 路由不可用时交给 send 展示诚实错误，历史保持不变（不截断、不追加）。
+    const routeUsable = route.kind === "local" || (route.kind === "cloud" && isModelConfigured(this.settings));
+    if (!routeUsable) {
+      await this.send(text, { edited: editing, images, route });
       return false;
     }
-
     // 截断 → 会话 token 统计重算 → 立即落盘，避免中途退出留下半截历史。
     this.messages = this.messages.slice(0, index);
     this.sessionUsage = sumMessageUsage(this.messages);
@@ -1946,9 +1960,8 @@ export class AgentEngine {
     this.error = null;
     this.persist();
     this.emit();
-
     // send 内部会追加新的用户消息；editing 时给它打上「已编辑」标记。
-    await this.send(text, { edited: editing, images });
+    await this.send(text, { edited: editing, images, route });
     return true;
   }
 
@@ -2020,17 +2033,13 @@ export class AgentEngine {
     }
   }
 
-  async send(text: string, options?: { edited?: boolean; images?: ChatImage[] }): Promise<void> {
+  async send(text: string, options?: { edited?: boolean; images?: ChatImage[]; route?: LocalRouteDecision }): Promise<void> {
     const content = text.trim();
     // R88: 只发图、不写字也允许（图片附件的 content 数组里没有 text part）。
     const images = (options?.images ?? []).filter((image) => !!image?.path).slice(0, MAX_CHAT_IMAGES);
     if ((!content && images.length === 0) || this.running) return;
-    if (!isModelConfigured(this.settings)) {
-      this.error = currentLanguage() === "zh" ? "还没有连接大模型，请点「去配置」。" : "Connect a model using Configure first.";
-      this.emit();
-      return;
-    }
-
+    // R80⑤ 路由求值可能等待原生端点状态查询：先占住 running / abort / 会话归属，
+    // 等待期间 stop() 可取消、并发 send 直接返回、会话被删则作废本轮。
     this.running = true;
     this.error = null;
     this.draft = null;
@@ -2040,6 +2049,50 @@ export class AgentEngine {
     // 旧轮次在各写回点自作废，绝不把回复写进切换后的新会话。
     const turnSessionId = this.sessionId;
     const sessionChanged = (): boolean => this.sessionId !== turnSessionId;
+    const abortBeforeStart = (message: string | null): void => {
+      this.running = false;
+      this.draft = null;
+      this.abort = null;
+      if (message !== null) this.error = message;
+      this.emit();
+    };
+    this.emit();
+    // R80⑤ 三档路由：每回合开始时求值一次（云端 / 本地 / 断网自动回落）。
+    const route = options?.route ?? await resolveLocalRoute(loadLocalRouteMode(), { offline: isOffline(), readServer: readLocalServerStatus });
+    if (sessionChanged() || controller.signal.aborted) {
+      abortBeforeStart(null);
+      return;
+    }
+    if (route.kind === "unavailable") {
+      const en = currentLanguage() === "en";
+      const message = route.reason === "local-mode-no-server"
+        ? en
+          ? "Local routing is on, but the on-device endpoint is not ready: load a model under Settings → Local model and start the endpoint with llama_server_start. It will not fall back to the cloud, to avoid leaking private data."
+          : "本地路由已开启，但本机端点未就绪：请先在「设置→本地模型」加载模型，并启动本机端点（llama_server_start）。为避免隐私泄漏，不会回落到云端模型。"
+        : en
+          ? "You are offline and the on-device endpoint is not ready (load a model and start llama_server_start); automatic local fallback is unavailable."
+          : "当前离线，且本机端点未就绪（需先加载模型并启动 llama_server_start），自动回落本地不可用。";
+      abortBeforeStart(message);
+      return;
+    }
+    if (route.kind === "cloud" && !isModelConfigured(this.settings)) {
+      abortBeforeStart(currentLanguage() === "zh" ? "还没有连接大模型，请点「去配置」。" : "Connect a model using Configure first.");
+      return;
+    }
+    // R80⑤ 本轮生效的模型配置只放在内存里，绝不写回原生设置/不调用 persistSettings，不污染云端配置。
+    let liveSettings: Settings = this.settings;
+    let localFetchInstalled = false;
+    if (route.kind === "local") {
+      liveSettings = {
+        ...this.settings,
+        baseUrl: route.server.baseUrl,
+        apiKey: route.server.apiKey,
+        model: route.server.model,
+      };
+      // 只有本地路由改了端点，需要把 LLM fetch 代理指向本机端点；
+      // 云端路由沿用 App 已安装的云端 baseUrl，避免无谓重装（也保持 model_switch 刷新失败时不重装的既有语义）。
+      localFetchInstalled = true;
+    }
     const userMessage: UserMessage = {
       role: "user",
       content: userMessageContent(content, images),
@@ -2057,26 +2110,30 @@ export class AgentEngine {
     };
     setStreamingFlag(true);
     try {
+      if (localFetchInstalled) installLLMFetch(liveSettings.baseUrl);
       const pi = await loadPi();
       if (controller.signal.aborted) {
         this.finishAborted(pendingText);
         return;
       }
-      const model = buildModel(this.settings);
+      const model = buildModel(liveSettings);
       // F3: 图像能力每轮按当前设置求值（切换后文本模型↔视觉模型不再沿用旧判断）。
-      const liveVision = () => visionCapable(this.settings.model, this.settings.visionMode);
-      const runStartModel = this.settings.model.trim();
+      const liveVision = () => visionCapable(liveSettings.model, liveSettings.visionMode);
+      const runStartModel = liveSettings.model.trim();
       // F7: 原生已切换但运行配置刷新失败时记录文案：本回合工具结果报错、不再发起后续
       // 模型请求（shouldStopAfterTurn 见该标志即停），回合结束后如实写入 error。
       let modelSwitchRefreshFailure: string | null = null;
       // R80④: 每回合重读本地模式开关，用户在设置里切换后下一回合生效。
-      const localMode = loadLocalMode();
-      const systemPrompt = buildSystemPrompt(this.settings, content, localMode);
+      // R80⑤: 本地路由生效时自动按本地模式精简提示与工具（0.5B 扛不住 251 个工具）。
+      const localMode = loadLocalMode() || route.kind === "local";
+      const systemPrompt = buildSystemPrompt(liveSettings, content, localMode);
       // R151: model_switch 成功后，从原生设置重新读一份（模型档案的三元组已写回），
       // 并就地更新本次 run 已交给 pi 的 model 对象（pi-agent-core 每次 stream 读
-      // config.model 的 id/baseUrl），getApiKey 也读 this.settings.apiKey —— 下一轮
+      // config.model 的 id/baseUrl），getApiKey 也读 liveSettings.apiKey —— 下一轮
       // 请求即用新端点与新 key。F1: 同步重装 LLM fetch 代理端点（跨端点切换才走得走原生桥）。
       // F7: 用 loadSettingsStrict，原生读不到就如实失败（不把引擎刷成空配置）。
+      // R80⑤: 显式 model_switch 切回云端档案是该工具的用户明确意图；路由模式只在回合开始求值，
+      // 本回合后续请求按 fresh 走（liveSettings 一并更新）。
       const onModelSwitch = (): ModelSwitchRefresh => {
         const fresh = loadSettingsStrict();
         if (!fresh) {
@@ -2088,6 +2145,7 @@ export class AgentEngine {
         }
         this.setSettings(fresh);
         installLLMFetch(fresh.baseUrl);
+        liveSettings = fresh;
         const next = buildModel(fresh);
         Object.assign(model as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>);
         try {
@@ -2129,13 +2187,13 @@ export class AgentEngine {
             const converted = liveVision()
               ? attachToolImages(messages as unknown as PiMessage[], toModelMessages(messages as unknown as PiMessage[]))
               : toModelMessages(messages as unknown as PiMessage[]);
-            const note = midRunSwitchNote(runStartModel, this.settings.model);
+            const note = midRunSwitchNote(runStartModel, liveSettings.model);
             const withNote = note
               ? [{ role: "user" as const, content: note, timestamp: Date.now() }, ...converted]
               : converted;
             return hydrateChatImages(withNote);
           },
-          getApiKey: () => this.settings.apiKey.trim() || "andagent-local",
+          getApiKey: () => liveSettings.apiKey.trim() || "andagent-local",
           shouldStopAfterTurn: (ctx) => {
             if (controller.signal.aborted) return true;
             // F7: 模型切换后运行配置刷新失败 → 立即停下，不再用旧配置发起后续请求。
@@ -2224,7 +2282,7 @@ export class AgentEngine {
             ...opts,
             // pi-ai's OpenAI client requires a nonempty key even when the
             // local server has no authentication. This is only a placeholder.
-            apiKey: this.settings.apiKey.trim() || "andagent-local",
+            apiKey: liveSettings.apiKey.trim() || "andagent-local",
             baseUrl: model.baseUrl,
             signal: controller.signal,
             maxRetries: 0,
@@ -2256,6 +2314,7 @@ export class AgentEngine {
       this.draft = null;
       this.abort = null;
       setStreamingFlag(false);
+      if (localFetchInstalled) installLLMFetch(this.settings.baseUrl);
       if (!sessionChanged()) this.persist(); // 会话已切换：不把旧轮内容写进新会话
       this.emit();
     }

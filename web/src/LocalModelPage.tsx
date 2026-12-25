@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { execTool } from "./bridge";
 import { useI18n } from "./i18n";
 import { loadLocalMode, setLocalMode } from "./localMode";
+import { loadLocalRouteMode, setLocalRouteMode, type LocalRouteMode } from "./localRoute";
 
 type ModelInfo = { name: string; bytes: number };
 type StatusData = {
@@ -81,7 +82,7 @@ function parseGenerate(text: string): GenData | null {
 
 /**
  * 设置页「本地模型」卡片：管理端侧 GGUF 模型（llama.cpp），完全走工具通道。
- * 只做状态/下载/加载/卸载/删除/生成测试；三档路由与断网自动回落尚未接入，页面如实标注；
+ * 做状态/下载/加载/卸载/删除/生成测试、本地模式开关与三档路由（云端/本地/断网自动回落）；
  * OpenAI 兼容本地端点由 llama_server_start 工具启动（不在本页 UI 内），页面如实标注。
  */
 export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
@@ -100,6 +101,8 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
   const [genError, setGenError] = useState<string | null>(null);
   const [localMode, setLocalModeState] = useState<boolean>(() => loadLocalMode());
   const [localModeError, setLocalModeError] = useState<string | null>(null);
+  const [routeMode, setRouteModeState] = useState<LocalRouteMode>(() => loadLocalRouteMode());
+  const [routeError, setRouteError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const pollStopRef = useRef<(() => void) | null>(null);
   // useI18n 每次 render 都返回新的 t；直接把它放进 loadStatus 依赖会让 effect 每次渲染都重跑，
@@ -147,6 +150,17 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
       setLocalModeError(null);
     } else {
       setLocalModeError(t("localModeSaveFail"));
+    }
+  }
+
+  /** R80⑤ 三档路由：保存失败保持原选中并展示错误。 */
+  function changeRouteMode(next: LocalRouteMode): void {
+    const ok = setLocalRouteMode(next);
+    if (ok) {
+      setRouteModeState(next);
+      setRouteError(null);
+    } else {
+      setRouteError(t("localRouteSaveFail"));
     }
   }
 
@@ -282,6 +296,34 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
           <div className="shutter-error-reason">{statusError}</div>
         </div>
       )}
+
+      <div className="settings-section-title">{t("localRouteTitle")}</div>
+      <div className="settings-card">
+        {(
+          [
+            ["cloud", "localRouteCloud", "localRouteCloudDesc"],
+            ["local", "localRouteLocal", "localRouteLocalDesc"],
+            ["auto", "localRouteAuto", "localRouteAutoDesc"],
+          ] as const
+        ).map(([value, labelKey, descKey]) => (
+          <div key={value} style={{ marginBottom: 10 }}>
+            <label className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input
+                type="radio"
+                name="local-route"
+                value={value}
+                checked={routeMode === value}
+                onChange={() => changeRouteMode(value)}
+              />
+              <span>{t(labelKey)}</span>
+            </label>
+            <div className="shutter-tip" style={{ marginTop: 4 }}>{t(descKey)}</div>
+          </div>
+        ))}
+        {routeError && (
+          <div className="shutter-error-reason" style={{ marginTop: 8 }}>{routeError}</div>
+        )}
+      </div>
 
       <div className="settings-section-title">{t("localModeTitle")}</div>
       <div className="settings-card">
