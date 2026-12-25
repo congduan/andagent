@@ -9,7 +9,8 @@ import type {
   UserMessage,
 } from "@mariozechner/pi-ai";
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import { cancelAgentWork, execTool, installLLMFetch, loadSettingsStrict, STOPPED_RESULT, type Settings } from "./bridge";
+import { cancelAgentWork, execTool, installLLMFetch, isDefaultSystemPrompt, loadSettingsStrict, STOPPED_RESULT, type Settings } from "./bridge";
+import { loadLocalMode, selectLocalModeTools, LOCAL_MODE_TOOL_NAMES } from "./localMode";
 import { appConfirm, appRichConfirm, buildDecisionSpec, type DecisionParts } from "./ConfirmDialog";
 import { PERMISSION_GUIDE, PERMISSION_GUIDE_EN } from "./permissionGuide";
 import { currentLanguage } from "./i18n";
@@ -789,6 +790,25 @@ const LANGUAGE_GUIDE_EN = [
   "Language:",
   "Always reply in the language of the user's latest question, and switch immediately if they change languages mid-conversation.",
   "Keep code, commands, paths, argument names, and identifiers unchanged.",
+].join("\n");
+
+/**
+ * R80④ 本地模式精简指南：0.5B 级端侧模型扛不住全量指南，只保留这一段。
+ */
+const LOCAL_MODE_GUIDE = [
+  "本地模式（精简提示与工具）：",
+  "1. 当前启用了精简提示与工具配置：只注入 20 个常用工具的 schema，适合能力有限的小型端侧模型；实际请求发往当前配置的模型与端点（可能是本机，也可能是云端）。",
+  `2. 只可使用以下 ${LOCAL_MODE_TOOL_NAMES.length} 个常用工具：${LOCAL_MODE_TOOL_NAMES.join("、")}；其它工具不可用，不要假装调用。`,
+  "3. 回答简短直接，优先一步完成，不要一次规划多步工具链。",
+  "4. 如实说明能力边界，不编造工具结果，不冒充主模型。",
+].join("\n");
+
+const LOCAL_MODE_GUIDE_EN = [
+  "Local mode (trimmed prompt and tools):",
+  "1. The trimmed prompt and tool configuration is enabled: only 20 common tool schemas are injected, suited to small on-device models with limited capability; requests still go to the currently configured model and endpoint (on-device or cloud).",
+  `2. Only these ${LOCAL_MODE_TOOL_NAMES.length} common tools are available: ${LOCAL_MODE_TOOL_NAMES.join(", ")}; other tools are unavailable — do not pretend to call them.`,
+  "3. Keep replies short and direct; prefer completing the task in one step instead of planning a multi-step tool chain.",
+  "4. State capability limits honestly; never invent tool results or pretend to be the main model.",
 ].join("\n");
 
 /**
@@ -1574,7 +1594,23 @@ function friendlyError(error: unknown): string {
 
 
 /** 组装 systemPrompt（从原自研循环原样抽出，顺序与内容保持不变）。 */
-export function buildSystemPrompt(settings: Settings, content: string): string {
+export function buildSystemPrompt(
+  settings: Settings,
+  content: string,
+  localMode: boolean = loadLocalMode(),
+): string {
+  if (localMode) {
+    return [
+      currentLanguage() === "en" ? LANGUAGE_GUIDE_EN : LANGUAGE_GUIDE,
+      isDefaultSystemPrompt(settings.systemPrompt.trim()) ? "" : settings.systemPrompt.trim(),
+      currentLanguage() === "en"
+        ? `Current model: ${settings.model.trim() || "(not configured)"}`
+        : `当前模型：${settings.model.trim() || "（未配置）"}`,
+      currentLanguage() === "en" ? LOCAL_MODE_GUIDE_EN : LOCAL_MODE_GUIDE,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
   const vision = visionCapable(settings.model, settings.visionMode);
   return [
     currentLanguage() === "en" ? LANGUAGE_GUIDE_EN : LANGUAGE_GUIDE,
@@ -1650,8 +1686,14 @@ async function execToolWithConfirm(
 /** 把工具表映射成 pi-agent-core 的 AgentTool（执行仍走 Kotlin 桥 + 确认闸）。 */
 type ModelSwitchRefresh = { ok: true } | { ok: false; message: string };
 
-function buildAgentTools(signal: AbortSignal, onModelSwitch?: () => ModelSwitchRefresh | void): AgentTool[] {
-  return uniqueToolsByName([...TOOL_DEFS, ...extensionTools()]).map((def) => ({
+function buildAgentTools(
+  signal: AbortSignal,
+  onModelSwitch?: () => ModelSwitchRefresh | void,
+  localMode = false,
+): AgentTool[] {
+  const baseTools = uniqueToolsByName([...TOOL_DEFS, ...extensionTools()]);
+  const selectedTools = localMode ? selectLocalModeTools(baseTools) : baseTools;
+  return selectedTools.map((def) => ({
     name: def.name,
     description: def.description,
     label: def.name,
@@ -2027,7 +2069,9 @@ export class AgentEngine {
       // F7: 原生已切换但运行配置刷新失败时记录文案：本回合工具结果报错、不再发起后续
       // 模型请求（shouldStopAfterTurn 见该标志即停），回合结束后如实写入 error。
       let modelSwitchRefreshFailure: string | null = null;
-      const systemPrompt = buildSystemPrompt(this.settings, content);
+      // R80④: 每回合重读本地模式开关，用户在设置里切换后下一回合生效。
+      const localMode = loadLocalMode();
+      const systemPrompt = buildSystemPrompt(this.settings, content, localMode);
       // R151: model_switch 成功后，从原生设置重新读一份（模型档案的三元组已写回），
       // 并就地更新本次 run 已交给 pi 的 model 对象（pi-agent-core 每次 stream 读
       // config.model 的 id/baseUrl），getApiKey 也读 this.settings.apiKey —— 下一轮
@@ -2054,7 +2098,7 @@ export class AgentEngine {
         this.emit();
         return { ok: true };
       };
-      const tools = buildAgentTools(controller.signal, onModelSwitch);
+      const tools = buildAgentTools(controller.signal, onModelSwitch, localMode);
       // 循环由 pi-agent-core 驱动（runAgentLoopContinue）：本类只负责把事件映射回
       // 既有 UI 草稿/会话消息，工具执行经 AgentTool.execute → Kotlin 桥。
       const messagesSnapshot = this.messages.slice();

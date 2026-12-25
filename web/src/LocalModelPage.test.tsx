@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ execTool: vi.fn() }));
 vi.mock("./bridge", () => ({ execTool: mocks.execTool }));
 
 import { LocalModelPage } from "./LocalModelPage";
+import { resetLocalModeCacheForTests } from "./localMode";
 
 const RECOMMENDED = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
 
@@ -45,12 +46,14 @@ beforeEach(() => {
   localStorage.clear();
   setLanguageMode("zh");
   mocks.execTool.mockReset();
+  resetLocalModeCacheForTests();
 });
 
 afterEach(() => {
   cleanup();
   mocks.execTool.mockReset();
   localStorage.clear();
+  resetLocalModeCacheForTests();
 });
 
 describe("LocalModelPage", () => {
@@ -374,6 +377,90 @@ describe("LocalModelPage", () => {
     fireEvent.change(screen.getByPlaceholderText(/翻译成英文/), { target: { value: "你好" } });
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => expect(screen.getByText("生成结果无法解析")).toBeTruthy());
+  });
+
+  it("本地模式开关：默认未勾选，点击后勾选并写 localStorage 为 1，再次点击恢复 0", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    render(<LocalModelPage />);
+    const box = screen.getByRole("checkbox", { name: /开启本地模式/ }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    expect(localStorage.getItem("andagent.local-mode")).toBe("1");
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    expect(localStorage.getItem("andagent.local-mode")).toBe("0");
+  });
+
+  it("本地模式开关：localStorage 写入失败时不翻转并展示保存失败", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    try {
+      render(<LocalModelPage />);
+      const box = screen.getByRole("checkbox", { name: /开启本地模式/ }) as HTMLInputElement;
+      fireEvent.click(box);
+      expect(box.checked).toBe(false);
+      expect(screen.getByText("保存本地模式开关失败，请重试")).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("本地模式开关：有原生 KV 桥时以 KV 为权威（初值来自 kv_get、点击走 kv_set、失败时不翻转）", async () => {
+    mocks.execTool.mockImplementation(async (name: string) => {
+      if (name === "llama_status") return { ok: true, result: statusJson() };
+      return { ok: false, result: "ERROR: 未知工具" };
+    });
+    let kvValue = true;
+    let kvOk = true;
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const w = window as unknown as { AndroidBridge?: unknown };
+    const previous = w.AndroidBridge;
+    w.AndroidBridge = {
+      kvCall: (name: string, argsJson: string) => {
+        const args = JSON.parse(argsJson) as Record<string, unknown>;
+        calls.push({ name, args });
+        if (name === "kv_get") return JSON.stringify({ found: true, value: kvValue });
+        if (name === "kv_set") {
+          if (!kvOk) return JSON.stringify({ ok: false });
+          kvValue = args.value_json === "true";
+          return JSON.stringify({ ok: true });
+        }
+        return "ERROR: unknown";
+      },
+    };
+    try {
+      render(<LocalModelPage />);
+      const box = screen.getByRole("checkbox", { name: /开启本地模式/ }) as HTMLInputElement;
+      // 初值来自 KV（true），不是 localStorage
+      expect(box.checked).toBe(true);
+      expect(localStorage.getItem("andagent.local-mode")).toBe("1");
+      // 关闭：走 kv_set，成功翻转
+      fireEvent.click(box);
+      expect(box.checked).toBe(false);
+      expect(calls.filter((c) => c.name === "kv_set").pop()?.args).toEqual({
+        namespace: "llm_local",
+        key: "local_mode",
+        value_json: "false",
+      });
+      expect(localStorage.getItem("andagent.local-mode")).toBe("0");
+      // kv_set 失败：不翻转 + 展示错误
+      kvOk = false;
+      fireEvent.click(box);
+      expect(box.checked).toBe(false);
+      expect(screen.getByText("保存本地模式开关失败，请重试")).toBeTruthy();
+    } finally {
+      if (previous === undefined) delete w.AndroidBridge;
+      else w.AndroidBridge = previous;
+    }
   });
 
   it("动作结束时组件已卸载：不再追加状态请求", async () => {

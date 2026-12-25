@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { execTool } from "./bridge";
 import { useI18n } from "./i18n";
+import { loadLocalMode, setLocalMode } from "./localMode";
 
 type ModelInfo = { name: string; bytes: number };
 type StatusData = {
@@ -97,6 +98,8 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
   const [generating, setGenerating] = useState(false);
   const [genResult, setGenResult] = useState<GenData | null>(null);
   const [genError, setGenError] = useState<string | null>(null);
+  const [localMode, setLocalModeState] = useState<boolean>(() => loadLocalMode());
+  const [localModeError, setLocalModeError] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const pollStopRef = useRef<(() => void) | null>(null);
   // useI18n 每次 render 都返回新的 t；直接把它放进 loadStatus 依赖会让 effect 每次渲染都重跑，
@@ -135,6 +138,17 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
   }, [loadStatus]);
 
   const busy = busyAction !== null || generating || status?.busy === true || downloading;
+
+  /** R80④ 本地模式开关：写入失败时如实不翻转状态并展示错误。 */
+  function toggleLocalMode(next: boolean): void {
+    const ok = setLocalMode(next);
+    if (ok) {
+      setLocalModeState(next);
+      setLocalModeError(null);
+    } else {
+      setLocalModeError(t("localModeSaveFail"));
+    }
+  }
 
   /** 普通工具（加载/卸载/删除）：成功后回读状态，不本地猜。 */
   async function runAction(tool: string, args: Record<string, unknown>): Promise<void> {
@@ -268,6 +282,22 @@ export function LocalModelPage({ pollMs = 1000 }: { pollMs?: number }) {
           <div className="shutter-error-reason">{statusError}</div>
         </div>
       )}
+
+      <div className="settings-section-title">{t("localModeTitle")}</div>
+      <div className="settings-card">
+        <label className="field" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="checkbox"
+            checked={localMode}
+            onChange={(ev) => toggleLocalMode(ev.target.checked)}
+          />
+          <span>{t("localModeToggle")}</span>
+        </label>
+        <div className="shutter-tip" style={{ marginTop: 8 }}>{t("localModeDesc")}</div>
+        {localModeError && (
+          <div className="shutter-error-reason" style={{ marginTop: 8 }}>{localModeError}</div>
+        )}
+      </div>
 
       <div className="settings-section-title">{t("localModelModelsTitle")}</div>
       <div className="settings-card">
