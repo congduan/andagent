@@ -200,6 +200,21 @@ class LumeFirmwareTest {
         assertTrue(expectError { LumeFirmware.parseZip(byteArrayOf(1, 2, 3, 4)) }.contains("ZIP"))
     }
 
+    @Test fun singleMergedBinFlashesAtZeroWithFullSetSemantics() {
+        val merged = espImage(4096)
+        val r = LumeFirmware.parse(listOf("esp32-adb-host-merged.bin" to merged))
+        assertEquals("merged_bin", r.source)
+        assertFalse(r.appOnly)
+        assertEquals(1, r.images.size)
+        assertEquals("esp32-adb-host-merged.bin", r.images[0].name)
+        assertEquals(0x0, r.images[0].offset)
+        assertTrue(r.warnings.any { it.contains("0x0") })
+
+        // 合并镜像也要过 ESP image 头校验（文本/错文件不能刷进 0x0）
+        val bad = expectError { LumeFirmware.parse(listOf("x-merged.bin" to "not an image".toByteArray())) }
+        assertTrue(bad.contains("0xE9"))
+    }
+
     @Test fun basenameStripsBothSlashes() {
         val r = LumeFirmware.parse(listOf(
             "dir\\sub\\bootloader.bin" to espImage(),

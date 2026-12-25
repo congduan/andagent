@@ -100,7 +100,8 @@ class EspFlashTool(private val context: Context, override val name: String) : To
 
         // stub 二进制随包在 assets/esp_stub/<chip>.bin；按检测到的芯片取，且做 chip_id/版本匹配校验。
         // 取不到 / 校验不过 / 启动失败一律在 EspFlasher 内自动降级 ROM，调用方无感。
-        val r = EspFlasher(io, control, sleepMs, setBaud, initialBaud, stubProvider = ::loadStub)
+        val vidPid = if (session.vendorId != 0) session.vendorId to session.productId else null
+        val r = EspFlasher(io, control, sleepMs, setBaud, initialBaud, stubProvider = ::loadStub, vidPid = vidPid)
             .flash(image, offset, flashSizeBytes, baud)
         return buildJsonObject {
             put("status", "OK")

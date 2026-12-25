@@ -232,6 +232,14 @@ class EspFlashManyTest {
         assertEquals(EspReset.enterBootloader().map { it.dtr to it.rts }, serial.controlCalls.drop(4).take(3))
     }
 
+    @Test fun singleImageFlashUsesUsbJtagResetWhenS3VidPid() {
+        // esp_flash 单镜像路径：S3 内置 USB-JTAG（303A:1001）也应走 USB-JTAG 复位，而非 classic。
+        val serial = ManyScriptedSerial()
+        flasher(serial, vidPid = 0x303A to 0x1001)
+            .flash(espImage(1024, nibble = 4), 0x10000, 16 * 1024 * 1024)
+        assertEquals(EspReset.usbJtagSerialReset().map { it.dtr to it.rts }, serial.controlCalls.take(4))
+    }
+
     @Test fun stubModeSendsFlashEndPerImageAndSkipsSpiSetup() {
         val serial = ManyScriptedSerial(stubEnabled = true)
         val r = flasher(serial, stub = true).flashMany(listOf(

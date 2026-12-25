@@ -75,6 +75,7 @@ export function LumeFlashPage() {
   const busy = phase === "inspecting" || phase === "authorizing" || phase === "flashing";
   const sourceLabel = inspection?.source === "flash_args" ? t("lumeFlashSourceArgs")
     : inspection?.source === "single_bin" ? t("lumeFlashSourceSingle")
+    : inspection?.source === "merged_bin" ? t("lumeFlashSourceMerged")
     : t("lumeFlashSourceInferred");
 
   async function inspectPicked(pickedUris: string[]): Promise<void> {

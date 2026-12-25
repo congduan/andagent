@@ -59,10 +59,10 @@ private fun sha256Hex(bytes: ByteArray): String =
 class LumeFlashTool(private val context: Context, override val name: String) : Tool {
     override val description: String = when (name) {
         "lume_firmware_inspect" ->
-            "解析用户选中的 Lume 固件文件集（支持 flash_args、按文件名推断的 4 件套、单个 zip、单个 lume.bin 应用镜像），返回镜像清单/偏移/大小/sha256，不碰设备。paths 为本地文件绝对路径数组，uris 为 file_pick 返回的 content:// URI 数组，二者至少提供一个；单个 .zip 按 magic 自动识别。"
+            "解析用户选中的 Lume 固件文件集（支持 flash_args、按文件名推断的 4 件套、单个 zip、单个 *-merged.bin 合并镜像、单个 lume.bin 应用镜像），返回镜像清单/偏移/大小/sha256，不碰设备。paths 为本地文件绝对路径数组，uris 为 file_pick 返回的 content:// URI 数组，二者至少提供一个；单个 .zip 按 magic 自动识别。"
 
         else ->
-            "把完整 Lume 固件集经 USB OTG 一次烧到 ESP32-S3（bootloader 0x0 / 分区表 0x8000 / 应用 0x10000 / ota_data 0x910000），一个连接内多镜像、不中途复位、逐镜像 MD5 校验、结束硬复位；支持从 paths（本地绝对路径）或 file_pick 的 uris（content:// URI）读取，二者至少一个，单个 .zip 亦可。无需先 usb_serial_open（工具自己开设备）；需先 otg_request(permission=usb)。可选 device_id（usb_list 的 deviceId，省略则自动选唯一候选串口设备）、flash_size_mb、baud（省略则不切速）、loader=auto|rom（默认 auto，先 stub、失败降级 ROM）。破坏性：改写芯片 flash。协议对齐 esptool 4.13，但本机无真机回环，真机首次烧录仍待用户实测。"
+            "把完整 Lume/ESP32-S3 固件集经 USB OTG 一次烧好（bootloader 0x0 / 分区表 0x8000 / 应用 0x10000 / ota_data 0x910000，或合并镜像直接写 0x0），一个连接内多镜像、不中途复位、逐镜像 MD5 校验、结束硬复位；支持从 paths（本地绝对路径）或 file_pick 的 uris（content:// URI）读取，二者至少一个，单个 .zip 或单个 *-merged.bin 合并镜像亦可。无需先 usb_serial_open（工具自己开设备）；需先 otg_request(permission=usb)。可选 device_id（usb_list 的 deviceId，省略则自动选唯一候选串口设备）、flash_size_mb、baud（省略则不切速）、loader=auto|rom（默认 auto，先 stub、失败降级 ROM）。破坏性：改写芯片 flash。协议对齐 esptool 4.13，但本机无真机回环，真机首次烧录仍待用户实测。"
     }
 
     override val parameters = schemaOf(

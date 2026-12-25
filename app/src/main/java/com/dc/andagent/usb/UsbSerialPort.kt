@@ -164,7 +164,10 @@ class CdcAcmPort(device: UsbDevice) : BaseSerialPort(device) {
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_COMM && it.interfaceSubclass == 2 }
             ?: iface
         claim(controlInterface)
-        control(0x21, 0x22, SerialCodec.cdcLineState(true, true), controlInterface.id)
+        // 打开时保持 DTR/RTS 释放（false=释放）：ESP32-S3 内置 USB-Serial/JTAG 上
+        // DTR→IO0、RTS→EN，两个都 asserted 等于按住 BOOT+RESET 把芯片按在复位里
+        // （端点随之失效，bulk OUT 直接写失败）。调用方需要时再显式 setDtrRts。
+        control(0x21, 0x22, SerialCodec.cdcLineState(false, false), controlInterface.id)
     }
     override fun setBaud(baud: Int, dataBits: Int, stopBits: Int, parity: String) =
         control(0x21, 0x20, 0, controlInterface.id, SerialCodec.cdcLineCoding(baud, dataBits, stopBits, parity))

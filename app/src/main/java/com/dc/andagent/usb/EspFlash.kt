@@ -812,10 +812,12 @@ class EspFlasher(
      */
     private fun connect() {
         var lastErr: Exception? = null
+        // S3 内置 USB-Serial/JTAG（303A:1001）不走 classic DTR/RTS 复位，用 USB-JTAG 序列（对齐 flashMany）。
+        val useUsbJtag = vidPid == USB_JTAG_VID_PID
         for (attempt in 0 until EspCmd.DEFAULT_CONNECT_ATTEMPTS) {
             val delay = if (attempt % 2 == 0) EspReset.CLASSIC_RESET_DELAY_MS
                 else EspReset.CLASSIC_EXTRA_RESET_DELAY_MS
-            applyReset(EspReset.enterBootloader(delay))
+            applyReset(if (useUsbJtag) EspReset.usbJtagSerialReset() else EspReset.enterBootloader(delay))
             slip.reset()
             repeat(5) {
                 try {

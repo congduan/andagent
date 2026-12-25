@@ -31,6 +31,9 @@ internal data class SerialSession(
     val parity: String,
     val initialBaud: Int,
     var currentBaud: Int,
+    // 设备 VID:PID：esp_flash 据此判断是否为 S3 内置 USB-Serial/JTAG（303A:1001），选对应复位序列。
+    val vendorId: Int = 0,
+    val productId: Int = 0,
 ) {
     val lock = Any()
     /** 在持有 lock 时按 open 时的帧格式切换波特率（UsbSerialPort.setBaud 需完整帧格式）。 */
@@ -50,7 +53,7 @@ internal fun espSession(handle: String): SerialSession =
 
 class SerialTool(private val context: Context, override val name: String) : Tool {
     override val description: String = when (name) {
-        "usb_serial_open" -> "按 usb_list 的 deviceId 或 VID:PID 打开 CDC-ACM、CH340/341、CP210x、FTDI USB 串口；未授权时提示调用 otg_request(permission=usb)。"
+        "usb_serial_open" -> "按 usb_list 的 deviceId 或 VID:PID 打开 CDC-ACM、CH340/341、CP210x、FTDI USB 串口；未授权时提示调用 otg_request(permission=usb)。默认释放 DTR/RTS（S3 内置 USB-JTAG 上拉高等于按住 BOOT+RESET，会把芯片按在复位里导致读写失败）；烧录 S3 固件请用 lume_flash。"
         "usb_serial_read" -> "读取 USB 串口字节并返回 hex 与 UTF-8 双视图。"
         "usb_serial_write" -> "向 USB 串口发送十六进制字节或 UTF-8 文本。"
         "usb_serial_close" -> "关闭 USB 串口会话并释放接口。"
@@ -64,8 +67,8 @@ class SerialTool(private val context: Context, override val name: String) : Tool
             "data_bits" to intParam("数据位，默认 8"),
             "stop_bits" to intParam("停止位，默认 1"),
             "parity" to strParam("none|odd|even|mark|space，默认 none"),
-            "dtr" to boolParam("DTR 控制线是否 asserted，默认 true（ESP32 烧录：DTR=IO0）"),
-            "rts" to boolParam("RTS 控制线是否 asserted，默认 true（ESP32 烧录：RTS=EN）"),
+            "dtr" to boolParam("DTR 控制线是否 asserted，默认 false（释放）。注意：ESP32-S3 内置 USB-JTAG 上 DTR=IO0、RTS=EN，两个都拉高等于按住 BOOT+RESET 把芯片按在复位里（写会失败）；烧录请改用 lume_flash 或显式传 false"),
+            "rts" to boolParam("RTS 控制线是否 asserted，默认 false（释放）。ESP32-S3 内置 USB-JTAG 上 RTS=EN，拉高会复位芯片；仅在需要手动进下载模式时才显式传 true"),
         )
         "usb_serial_read" -> schemaOf("handle" to strParam("open 返回的 handle"), "timeout_ms" to intParam("等待毫秒，默认 1000，1..60000"), "max_bytes" to intParam("最大字节数，默认 4096，1..65536"), required = listOf("handle"))
         "usb_serial_write" -> schemaOf("handle" to strParam("open 返回的 handle"), "data_hex" to strParam("要发送的十六进制字节"), "data_text" to strParam("要发送的 UTF-8 文本；与 data_hex 二选一"), required = listOf("handle"))
@@ -107,14 +110,16 @@ class SerialTool(private val context: Context, override val name: String) : Tool
         val bits = args.intArg("data_bits") ?: 8
         val stops = args.intArg("stop_bits") ?: 1
         val parity = args.strArg("parity") ?: "none"
-        val dtr = args.boolArg("dtr") != false
-        val rts = args.boolArg("rts") != false
+        // 默认释放控制线：对 S3 内置 USB-JTAG，DTR/RTS asserted = 按住 BOOT+RESET。
+        val dtr = args.boolArg("dtr") == true
+        val rts = args.boolArg("rts") == true
         val connection = usb.openDevice(device) ?: return "ERROR: UsbManager.openDevice 失败；确认授权后重试"
         val port = SerialDeviceKind.create(device, kind)
         try { port.open(connection, iface); port.setBaud(baud, bits, stops, parity); port.setDtrRts(dtr, rts) }
         catch (e: Exception) { runCatching { port.close() }; runCatching { connection.close() }; throw e }
         val handle = UUID.randomUUID().toString()
-        SerialSessions.sessions[handle] = SerialSession(device.deviceId, port, bits, stops, parity, baud, baud)
+        SerialSessions.sessions[handle] = SerialSession(
+            device.deviceId, port, bits, stops, parity, baud, baud, device.vendorId, device.productId)
         return buildJsonObject {
             put("status", "OK"); put("handle", handle); put("deviceId", device.deviceId)
             put("driver", kind); put("baud", baud); put("dataBits", bits); put("stopBits", stops); put("parity", parity)
@@ -124,12 +129,18 @@ class SerialTool(private val context: Context, override val name: String) : Tool
         }.toString()
     }
     private fun session(args: JsonObject): SerialSession = espSession(args.strArg("handle") ?: "")
+    private fun devicePresent(deviceId: Int): Boolean = usb.deviceList.values.any { it.deviceId == deviceId }
+    private fun disconnectedMessage(session: SerialSession): String =
+        "ERROR: USB 设备已断开或已重新枚举（deviceId=${session.deviceId} 不在设备列表；" +
+            "可能被复位/进下载模式后重新枚举）；重新插线后再 usb_serial_open（新 deviceId 用 usb_list 查）"
     private fun read(args: JsonObject): String {
         val session = session(args)
         val timeout = (args.intArg("timeout_ms") ?: 1000).also { require(it in 1..60000) }
         val max = (args.intArg("max_bytes") ?: 4096).also { require(it in 1..65536) }
         val buf = ByteArray(max)
         val n = synchronized(session.lock) { session.port.read(buf, timeout) }
+        // bulkTransfer 返回 -1（断开/STALL）与超时都表现为 0 字节；设备消失时明确报断开，别伪装成「没数据」。
+        if (n == 0 && !devicePresent(session.deviceId)) return disconnectedMessage(session)
         return buildJsonObject { put("status", "OK"); put("count", n)
             put("hex", buf.copyOf(n).joinToString("") { "%02x".format(it.toInt() and 255) })
             put("utf8", String(buf, 0, n, Charsets.UTF_8)) }.toString()
@@ -144,6 +155,7 @@ class SerialTool(private val context: Context, override val name: String) : Tool
             clean.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         }
         val session = session(args)
+        if (!devicePresent(session.deviceId)) return disconnectedMessage(session)
         val n = synchronized(session.lock) { session.port.write(bytes) }
         return buildJsonObject { put("status", "OK"); put("written", n) }.toString()
     }

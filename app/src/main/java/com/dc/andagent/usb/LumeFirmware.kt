@@ -210,6 +210,11 @@ object LumeFirmware {
                 warnings += "仅应用镜像：未包含 bootloader/分区表，只在已有 Lume 固件的板子上可用"
                 return ParsedSet(listOf(FirmwareImage(name, OFFSET_APP, entry.value)), "single_bin", true, null)
             }
+            // 合并镜像（esptool merge_bin 产出，常以 *-merged.bin 命名）：整包从 0x0 一次写入。
+            if (name.endsWith(".bin", ignoreCase = true) && name.contains("merged", ignoreCase = true)) {
+                warnings += "按完整合并镜像写入 0x0（含 bootloader/分区表/应用，板卡需与镜像匹配）"
+                return ParsedSet(listOf(FirmwareImage(name, OFFSET_BOOTLOADER, entry.value)), "merged_bin", false, null)
+            }
             if (KNOWN_OFFSETS[name.lowercase()] == null) {
                 throw LumeFirmwareException(
                     "单个文件 $name 无法确定烧录偏移；请选择完整固件包或带 flash_args（认识的文件：${KNOWN_OFFSETS.keys.joinToString("、")}）")
