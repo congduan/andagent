@@ -13,6 +13,7 @@ object WidgetNodeRules {
     const val MAX_DECODE_PIXELS = 2_000_000L
     const val GAUGE_START_DEGREES = 135f
     const val GAUGE_MAX_SWEEP = 270f
+    val VISIBLE_OPS = setOf("eq", "ne", "lt", "le", "gt", "ge", "empty", "notEmpty")
 
     /**
      * ASCII whitespace set shared with the web preview. JVM `\s` / Kotlin `Char.isWhitespace` / JS `\s`
@@ -41,6 +42,47 @@ object WidgetNodeRules {
             NodeType.CHART -> 32
             else -> 0
         }
+    }
+
+    fun isVisible(node: WidgetNode, data: DataSnapshot): Boolean {
+        val rule = node.visibleIf ?: return true
+        return evaluateVisibility(rule, data.value(rule.source, rule.field))
+    }
+
+    /** Filters hidden direct children recursively; the caller decides whether [node] itself is visible. */
+    fun pruneHidden(node: WidgetNode, data: DataSnapshot): WidgetNode {
+        val children = node.children.filter { isVisible(it, data) }.map { pruneHidden(it, data) }
+        return if (children == node.children) node else node.copy(children = children)
+    }
+
+    private fun asciiTrim(value: String): String = value.trim { it in ASCII_WHITESPACE }
+
+    private fun decimal(value: String?): Double? =
+        if (value != null && seriesToken.matches(value)) value.toDoubleOrNull()?.takeIf { it.isFinite() } else null
+
+    private fun evaluateVisibility(rule: VisibilityRule, actual: String?): Boolean = when (rule.op) {
+        "empty" -> asciiTrim(actual ?: "").isEmpty()
+        "notEmpty" -> asciiTrim(actual ?: "").isNotEmpty()
+        "eq", "ne" -> {
+            val raw = actual ?: ""
+            val left = decimal(raw)
+            val right = decimal(rule.value)
+            // Numeric equality uses Kotlin `==` (so -0.0 == 0.0), matching JS `===`; never Double.compare.
+            val equal = if (left != null && right != null) left == right else raw == rule.value
+            if (rule.op == "eq") equal else !equal
+        }
+        "lt", "le", "gt", "ge" -> {
+            val left = decimal(actual)
+            val right = decimal(rule.value)
+            if (left == null || right == null) false
+            else when (rule.op) {
+                "lt" -> left < right
+                "le" -> left <= right
+                "gt" -> left > right
+                else -> left >= right
+            }
+        }
+        else -> true
     }
 
     fun parseSeries(raw: String?): List<Double> {

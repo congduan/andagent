@@ -205,3 +205,185 @@ describe("widget preview v3 nodes", () => {
     expect(screen.getByText(/Image \(shown in the app only\)|图片（仅 App 内显示）/)).toBeTruthy();
   });
 });
+
+describe("widget preview visibleIf", () => {
+  it("hides and shows nodes from a STATIC source", async () => {
+    render(<WidgetPreviewCard code={code({
+      s: { type: "STATIC", value: { percent: "25" } },
+    }, [
+      { type: "TEXT", text: "shown-low", visibleIf: { source: "s", field: "percent", op: "gt", value: "20" } },
+      { type: "TEXT", text: "hidden-high", visibleIf: { source: "s", field: "percent", op: "gt", value: "30" } },
+      { type: "TEXT", text: "plain" },
+    ])} />);
+    expect(await screen.findByText("shown-low")).toBeTruthy();
+    expect(screen.getByText("plain")).toBeTruthy();
+    expect(screen.queryByText("hidden-high")).toBeNull();
+  });
+
+  it("matches Kotlin visibility edge cases", async () => {
+    const sources = {
+      s: {
+        type: "STATIC",
+        value: {
+          num: "20.0",
+          negZero: "-0",
+          text: "abc",
+          blank: "   ",
+          tab: "\t \n",
+          nbsp: "\u00a0",
+          empty: "",
+        },
+      },
+    };
+    const visible: Array<[string, Record<string, unknown>]> = [
+      ["eq-num", { source: "s", field: "num", op: "eq", value: "20" }],
+      ["eq-negzero", { source: "s", field: "negZero", op: "eq", value: "0" }],
+      ["lt-num", { source: "s", field: "num", op: "lt", value: "21" }],
+      ["empty-blank", { source: "s", field: "blank", op: "empty" }],
+      ["empty-tab", { source: "s", field: "tab", op: "empty" }],
+      ["empty-empty", { source: "s", field: "empty", op: "empty" }],
+      ["empty-missing", { source: "s", field: "missing", op: "empty" }],
+      ["eq-missing-empty", { source: "s", field: "missing", op: "eq", value: "" }],
+      ["notEmpty-nbsp", { source: "s", field: "nbsp", op: "notEmpty" }],
+    ];
+    const hidden: Array<[string, Record<string, unknown>]> = [
+      ["ne-num", { source: "s", field: "num", op: "ne", value: "20" }],
+      ["lt-text", { source: "s", field: "text", op: "lt", value: "5" }],
+      ["lt-equal", { source: "s", field: "num", op: "lt", value: "20" }],
+      ["empty-nbsp", { source: "s", field: "nbsp", op: "empty" }],
+      ["notEmpty-blank", { source: "s", field: "blank", op: "notEmpty" }],
+      ["notEmpty-missing", { source: "s", field: "missing", op: "notEmpty" }],
+      ["eq-missing-zero", { source: "s", field: "missing", op: "eq", value: "0" }],
+      ["ne-missing-empty", { source: "s", field: "missing", op: "ne", value: "" }],
+    ];
+    const children = [
+      ...visible.map(([text, visibleIf]) => ({ type: "TEXT", text, visibleIf })),
+      ...hidden.map(([text, visibleIf]) => ({ type: "TEXT", text, visibleIf })),
+    ];
+    render(<WidgetPreviewCard code={code(sources, children)} />);
+    expect(await screen.findByText("eq-num")).toBeTruthy();
+    for (const [text] of visible) expect(screen.getByText(text)).toBeTruthy();
+    for (const [text] of hidden) expect(screen.queryByText(text)).toBeNull();
+  });
+
+  it("rejects visibleIf referencing an undefined source", () => {
+    render(<WidgetPreviewCard code={code(staticSources, [
+      { type: "TEXT", text: "x", visibleIf: { source: "nope", field: "x", op: "eq", value: "1" } },
+    ])} />);
+    expect(screen.getByText(/undefined data source nope|未定义的数据源 nope/)).toBeTruthy();
+  });
+
+  it("rejects root visibleIf", () => {
+    const rootCode = JSON.stringify({
+      name: "Preview",
+      root: {
+        type: "COLUMN",
+        visibleIf: { source: "s", field: "x", op: "eq", value: "1" },
+        children: [],
+      },
+      data: { sources: staticSources },
+    });
+    render(<WidgetPreviewCard code={rootCode} />);
+    expect(screen.getByText(/Root node cannot use visibleIf|根节点不支持 visibleIf/)).toBeTruthy();
+  });
+
+  it("rejects malformed visibleIf values", () => {
+    for (const bad of [
+      { source: "s", field: "x", op: "contains" },
+      { source: "s", field: "x", value: 123 },
+      { source: "s", field: "x", value: "a".repeat(401) },
+    ]) {
+      cleanup();
+      render(<WidgetPreviewCard code={code(staticSources, [
+        { type: "TEXT", text: "x", visibleIf: bad },
+      ])} />);
+      expect(screen.getByText(
+        /visibleIf\.op supports|visibleIf\.value must be a string|visibleIf\.value cannot exceed|visibleIf\.op 仅支持|visibleIf\.value 须为字符串|visibleIf\.value 不能超过/,
+      )).toBeTruthy();
+    }
+    cleanup();
+    render(<WidgetPreviewCard code={code(staticSources, [
+      { type: "TEXT", text: "x", visibleIf: [] },
+    ])} />);
+    expect(screen.getByText(/visibleIf must be an object|visibleIf 须为对象/)).toBeTruthy();
+  });
+
+  it("names the offending field and format in visibleIf validation errors", () => {
+    for (const [bad, pattern] of [
+      [{ source: 1, field: "x" }, /visibleIf\.source must be a string|visibleIf\.source 须为字符串/],
+      [{ source: "Bad-Key", field: "x" }, /visibleIf\.source format is invalid|visibleIf\.source 格式错误/],
+      [{ source: "s", field: 1 }, /visibleIf\.field must be a string|visibleIf\.field 须为字符串/],
+      [{ source: "s", field: "1bad" }, /visibleIf\.field format is invalid|visibleIf\.field 格式错误/],
+      [{ source: "s", field: "x", op: 1 }, /visibleIf\.op must be a string|visibleIf\.op 须为字符串/],
+    ] as Array<[Record<string, unknown>, RegExp]>) {
+      cleanup();
+      render(<WidgetPreviewCard code={code(staticSources, [
+        { type: "TEXT", text: "x", visibleIf: bad },
+      ])} />);
+      expect(screen.getByText(pattern)).toBeTruthy();
+    }
+  });
+
+  it("rejects explicit null visibleIf like Kotlin does", () => {
+    render(<WidgetPreviewCard code={code(staticSources, [
+      { type: "TEXT", text: "x", visibleIf: null },
+    ])} />);
+    expect(screen.getByText(/visibleIf must be an object|visibleIf 须为对象/)).toBeTruthy();
+  });
+
+  it("rejects visibleIf whose source is an inherited prototype key", () => {
+    render(<WidgetPreviewCard code={code(staticSources, [
+      { type: "TEXT", text: "x", visibleIf: { source: "constructor", field: "x", op: "eq", value: "1" } },
+    ])} />);
+    expect(screen.getByText(/undefined data source constructor|未定义的数据源 constructor/)).toBeTruthy();
+  });
+
+  it("treats trailing-newline values as strings, not decimals", async () => {
+    const sources = { s: { type: "STATIC", value: { nl: "1\n", one: "1" } } };
+    render(<WidgetPreviewCard code={code(sources, [
+      { type: "TEXT", text: "nl-eq-1", visibleIf: { source: "s", field: "nl", op: "eq", value: "1" } },
+      { type: "TEXT", text: "nl-lt-5", visibleIf: { source: "s", field: "nl", op: "lt", value: "5" } },
+      { type: "TEXT", text: "nl-eq-raw", visibleIf: { source: "s", field: "nl", op: "eq", value: "1\n" } },
+      { type: "TEXT", text: "one-eq-1", visibleIf: { source: "s", field: "one", op: "eq", value: "1" } },
+    ])} />);
+    expect(await screen.findByText("one-eq-1")).toBeTruthy();
+    expect(screen.getByText("nl-eq-raw")).toBeTruthy();
+    expect(screen.queryByText("nl-eq-1")).toBeNull();
+    expect(screen.queryByText("nl-lt-5")).toBeNull();
+  });
+
+  it("treats prototype-named fields as missing values", () => {
+    const sources = { s: { type: "STATIC", value: { other: "1" } } };
+    render(<WidgetPreviewCard code={code(sources, [
+      { type: "TEXT", text: "hidden-ctor", visibleIf: { source: "s", field: "constructor", op: "notEmpty" } },
+      { type: "TEXT", text: "shown-ctor", visibleIf: { source: "s", field: "constructor", op: "empty" } },
+    ])} />);
+    expect(screen.getByText("shown-ctor")).toBeTruthy();
+    expect(screen.queryByText("hidden-ctor")).toBeNull();
+  });
+
+  it("uses an HTTP source sample in preview visibility", async () => {
+    render(<WidgetPreviewCard code={code({
+      s: { type: "HTTP", url: "https://example.com/data", sample: { flag: "yes" } },
+    }, [
+      { type: "TEXT", text: "http-visible", visibleIf: { source: "s", field: "flag", op: "eq", value: "yes" } },
+    ])} />);
+    expect(await screen.findByText("http-visible")).toBeTruthy();
+    expect(screen.getByText(/HTTP source previews show sample or fallback values|HTTP 数据源预览显示示例\/兜底值/)).toBeTruthy();
+  });
+
+  it("saves canonical JSON with visibleIf", async () => {
+    render(<WidgetPreviewCard code={code(staticSources, [
+      { type: "TEXT", text: "conditional", visibleIf: { source: "s", field: "x", op: "eq", value: "1" } },
+    ])} />);
+    await screen.findByText("conditional");
+    fireEvent.click(screen.getByRole("button", { name: /Save to widget library|保存到组件库/ }));
+    expect(save).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(save.mock.calls[0][0]) as {
+      schemaVersion: number;
+      root: { children: Array<{ visibleIf?: Record<string, string> }> };
+    };
+    expect(saved.schemaVersion).toBe(3);
+    expect(saved.root.children[0].visibleIf).toEqual({ source: "s", field: "x", op: "eq", value: "1" });
+  });
+});

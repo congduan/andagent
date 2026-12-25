@@ -30,9 +30,10 @@ object WidgetSizing {
     }
 
     fun fit(context: Context, original: WidgetSpec, width: Float, height: Float, data: DataSnapshot): Fitted {
+        val pruned = original.copy(root = WidgetNodeRules.pruneHidden(original.root, data))
         val density = context.resources.displayMetrics.density
         val footer = height >= 180
-        val padding = minOf(original.padding, if (height < 140) 8 else 12)
+        val padding = minOf(pruned.padding, if (height < 140) 8 else 12)
         val availableWidth = (width - padding * 2).coerceAtLeast(16f)
         val availableHeight = (height - padding * 2 - if (footer) 48 else 0).coerceAtLeast(1f)
         fun measured(n: WidgetNode, w: Float): Float {
@@ -68,17 +69,17 @@ object WidgetSizing {
             children = n.children.map { scale(it, factor) }
         )
         for (step in 0..10) {
-            val root = scale(original.root, 1f - step * .05f)
+            val root = scale(pruned.root, 1f - step * .05f)
             if (measured(root, availableWidth) <= availableHeight) {
-                return Fitted(original.copy(padding = padding, root = root), footer, step > 0)
+                return Fitted(pruned.copy(padding = padding, root = root), footer, step > 0)
             }
         }
         // A tiny card cannot display every field. Keep the main reading and add context only if it fits.
         fun flatten(n: WidgetNode): List<WidgetNode> = if (n.type == NodeType.TEXT) listOf(n) else n.children.flatMap(::flatten)
-        val texts = flatten(original.root)
+        val texts = flatten(pruned.root)
         val primary = texts.firstOrNull { it.binding == Binding.BATTERY || it.binding == Binding.COUNTDOWN }
             ?: texts.maxByOrNull { it.textSize }
-            ?: WidgetNode(NodeType.TEXT, text = original.name)
+            ?: WidgetNode(NodeType.TEXT, text = pruned.name)
         val reduced = primary.copy(textSize = minOf(primary.textSize, 24), maxLines = 1, padding = 0)
         var root = WidgetNode(NodeType.COLUMN, children = listOf(reduced))
         val title = texts.firstOrNull { it !== primary && it.binding == Binding.LITERAL }
@@ -88,8 +89,8 @@ object WidgetSizing {
         }
         for (size in reduced.textSize downTo 11) {
             val candidate = root.copy(children = root.children.map { if (it == reduced) it.copy(textSize = size) else it })
-            if (measured(candidate, availableWidth) <= availableHeight) return Fitted(original.copy(padding = padding, root = candidate), false, true)
+            if (measured(candidate, availableWidth) <= availableHeight) return Fitted(pruned.copy(padding = padding, root = candidate), false, true)
         }
-        return Fitted(original.copy(padding = 0, root = WidgetNode(NodeType.COLUMN, children = listOf(reduced.copy(textSize = 11)))), false, true)
+        return Fitted(pruned.copy(padding = 0, root = WidgetNode(NodeType.COLUMN, children = listOf(reduced.copy(textSize = 11)))), false, true)
     }
 }

@@ -20,6 +20,13 @@ type NodeType = "COLUMN" | "ROW" | "TEXT" | "SPACER" | "PROGRESS" | "IMAGE" | "G
 type Binding = "LITERAL" | "DATE" | "BATTERY" | "COUNTDOWN" | "DATA";
 type SourceType = "STATIC" | "HTTP" | "SCRIPT" | "SYSTEM";
 
+interface VisibleRule {
+  source: string;
+  field: string;
+  op: string;
+  value: string;
+}
+
 interface WNode {
   type: NodeType;
   text: string;
@@ -36,6 +43,7 @@ interface WNode {
   fallback: string | null;
   image: string | null;
   height: number;
+  visibleIf: VisibleRule | null;
   children: WNode[];
 }
 
@@ -72,6 +80,9 @@ const IMAGE_SCHEMES = new Set(["content", "android.resource"]);
 /** Mirrors WidgetNodeRules.MAX_SERIES_ABS / MAX_SERIES_POINTS. */
 const MAX_SERIES_ABS = 1e9;
 const MAX_SERIES_POINTS = 60;
+/** Mirrors WidgetNodeRules.VISIBLE_OPS. */
+const VISIBLE_OPS = new Set(["eq", "ne", "lt", "le", "gt", "ge", "empty", "notEmpty"]);
+const DECIMAL_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 
 function imageUriAllowed(uri: string | null): boolean {
   if (uri === null || uri.length === 0 || uri.length > 2048) return false;
@@ -157,6 +168,12 @@ function asFields(value: unknown): Record<string, string> {
   return out;
 }
 
+/** Own-property lookup: JS objects inherit prototype keys (`constructor`, `toString`, ...), Kotlin maps do not. */
+function own<T>(obj: Record<string, T> | null | undefined, key: string | null | undefined): T | undefined {
+  if (!obj || key === null || key === undefined) return undefined;
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 /** Kotlin decodes `image: String?`; explicit non-string values are rejected the same way over there. */
 function parseImageField(r: Record<string, unknown>): string | null {
   if (r.image === undefined || r.image === null) return null;
@@ -169,6 +186,31 @@ function parseHeightField(r: Record<string, unknown>): number {
   if (r.height === undefined) return 0;
   if (typeof r.height !== "number" || !Number.isInteger(r.height)) fail(translate("widgetHeightInteger"));
   return r.height;
+}
+
+function parseVisibleIf(r: Record<string, unknown>, spec: Spec, checkSource: boolean): VisibleRule | null {
+  if (r.visibleIf === undefined) return null;
+  if (r.visibleIf === null || typeof r.visibleIf !== "object" || Array.isArray(r.visibleIf)) fail(translate("widgetVisibleIfObject"));
+  const v = r.visibleIf as Record<string, unknown>;
+  if (typeof v.source !== "string") fail(translate("widgetVisibleIfStringField", { field: "source" }));
+  if (!SOURCE_KEY_RE.test(v.source)) fail(translate("widgetVisibleIfSourceFormat"));
+  if (typeof v.field !== "string") fail(translate("widgetVisibleIfStringField", { field: "field" }));
+  if (!FIELD_KEY_RE.test(v.field)) fail(translate("widgetVisibleIfFieldFormat"));
+  let op = "eq";
+  if (v.op !== undefined) {
+    if (typeof v.op !== "string") fail(translate("widgetVisibleIfStringField", { field: "op" }));
+    op = v.op;
+  }
+  if (!VISIBLE_OPS.has(op)) fail(translate("widgetVisibleIfOp"));
+  let value = "";
+  if (v.value !== undefined) {
+    if (typeof v.value !== "string") fail(translate("widgetVisibleIfStringField", { field: "value" }));
+    value = v.value;
+  }
+  if (value.length > 400) fail(translate("widgetVisibleIfTooLong"));
+  // The root node cannot declare visibleIf; normalize reports that after shape validation, like Kotlin.
+  if (checkSource && !own(spec.data?.sources, v.source)) fail(translate("widgetVisibleIfSource", { source: v.source }));
+  return { source: v.source, field: v.field, op, value };
 }
 
 function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode {
@@ -195,6 +237,7 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
     fallback: asStr(r.fallback),
     image: parseImageField(r),
     height: parseHeightField(r),
+    visibleIf: parseVisibleIf(r, spec, depth !== 1),
     children: [],
   };
   if (node.text.length > 400) fail(translate("widgetTextTooLong"));
@@ -251,7 +294,7 @@ function normNode(raw: unknown, spec: Spec, depth: number, path: string): WNode 
     if (!node.field) fail(translate("widgetFieldRequired"));
     if (!SOURCE_KEY_RE.test(node.source)) fail(translate("widgetSourceNameInvalid"));
     if (!FIELD_KEY_RE.test(node.field)) fail(translate("widgetFieldInvalid"));
-    if (!spec.data?.sources[node.source]) fail(`${translate("widgetSource")} ${node.source} ${translate("widgetUndefined")}`);
+    if (!own(spec.data?.sources, node.source)) fail(`${translate("widgetSource")} ${node.source} ${translate("widgetUndefined")}`);
     if (node.fallback !== null && node.fallback.length > 400) fail(translate("widgetFallbackTooLong"));
   } else {
     if (node.source !== null || node.field !== null) fail(translate("widgetSourceOnlyData"));
@@ -344,6 +387,7 @@ function normalize(code: string): Spec {
 
   const root = normNode(r.root ?? fail(translate("widgetRootMissing")), spec, 1, "root");
   if (root.type !== "COLUMN" && root.type !== "ROW") fail(translate("widgetRootLayout"));
+  if (root.visibleIf !== null) fail(translate("widgetVisibleIfRoot"));
   let count = 0;
   const visit = (node: WNode, depth: number) => {
     if (++count > 40) fail(translate("widgetNodeLimit"));
@@ -373,6 +417,7 @@ function canonicalJson(spec: Spec): string {
     ...(n.fallback !== null ? { fallback: n.fallback } : {}),
     ...(n.image !== null ? { image: n.image } : {}),
     ...(n.height > 0 ? { height: n.height } : {}),
+    ...(n.visibleIf !== null ? { visibleIf: n.visibleIf } : {}),
     children: n.children.map(node),
   });
   const source = (s: SourceSpec): Record<string, unknown> => ({
@@ -545,7 +590,7 @@ function bindText(node: WNode, battery: number | null, sources: Record<string, R
       return node.text + translate("widgetDaysAgo", { count: -days });
     }
     case "DATA":
-      return node.text + (sources[node.source ?? ""]?.[node.field ?? ""] ?? node.fallback ?? "");
+      return node.text + (own(own(sources, node.source), node.field) ?? node.fallback ?? "");
     default:
       return node.text;
   }
@@ -554,11 +599,73 @@ function bindText(node: WNode, battery: number | null, sources: Record<string, R
 function bindProgress(node: WNode, battery: number | null, sources: Record<string, Record<string, string>>): number {
   if (node.binding === "BATTERY") return Math.max(0, Math.min(100, battery ?? 0));
   if (node.binding === "DATA") {
-    const raw = sources[node.source ?? ""]?.[node.field ?? ""];
+    const raw = own(own(sources, node.source), node.field);
     const v = raw !== undefined ? Number(raw) : NaN;
     return Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : node.value;
   }
   return node.value;
+}
+
+/* ------------------------------------------------------------------ */
+/* Visibility (mirror of WidgetNodeRules.isVisible/pruneHidden)        */
+/* ------------------------------------------------------------------ */
+
+function asciiTrim(value: string): string {
+  return value.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+}
+
+function parseDecimal(value: string | null): number | null {
+  if (value === null || !DECIMAL_RE.test(value)) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isVisible(
+  node: WNode,
+  battery: number | null,
+  sources: Record<string, Record<string, string>>,
+): boolean {
+  void battery;
+  const rule = node.visibleIf;
+  if (!rule) return true;
+  const actual = own(own(sources, rule.source), rule.field) ?? null;
+  switch (rule.op) {
+    case "empty":
+      return asciiTrim(actual ?? "").length === 0;
+    case "notEmpty":
+      return asciiTrim(actual ?? "").length > 0;
+    case "eq":
+    case "ne": {
+      const raw = actual ?? "";
+      const left = parseDecimal(raw);
+      const right = parseDecimal(rule.value);
+      // Numeric equality uses === (so -0 === 0), matching Kotlin `==` rather than Double.compare.
+      const equal = left !== null && right !== null ? left === right : raw === rule.value;
+      return rule.op === "eq" ? equal : !equal;
+    }
+    case "lt":
+    case "le":
+    case "gt":
+    case "ge": {
+      const left = parseDecimal(actual);
+      const right = parseDecimal(rule.value);
+      if (left === null || right === null) return false;
+      if (rule.op === "lt") return left < right;
+      if (rule.op === "le") return left <= right;
+      if (rule.op === "gt") return left > right;
+      return left >= right;
+    }
+    default:
+      return true;
+  }
+}
+
+function visibleChildren(
+  node: WNode,
+  battery: number | null,
+  sources: Record<string, Record<string, string>>,
+): WNode[] {
+  return node.children.filter((child) => isVisible(child, battery, sources));
 }
 
 /* ------------------------------------------------------------------ */
@@ -579,7 +686,7 @@ function NodeView({
     case "COLUMN":
       return (
         <div className="wp-column" style={{ padding: pad }}>
-          {node.children.map((child, i) => (
+          {visibleChildren(node, battery, sources).map((child, i) => (
             <NodeView key={i} node={child} battery={battery} sources={sources} />
           ))}
         </div>
@@ -587,7 +694,7 @@ function NodeView({
     case "ROW":
       return (
         <div className="wp-row" style={{ padding: pad }}>
-          {node.children.map((child, i) =>
+          {visibleChildren(node, battery, sources).map((child, i) =>
             child.type === "SPACER" ? (
               <NodeView key={i} node={child} battery={battery} sources={sources} />
             ) : (
@@ -671,7 +778,7 @@ function NodeView({
     }
     case "CHART": {
       const raw = node.binding === "DATA"
-        ? (sources[node.source ?? ""]?.[node.field ?? ""] ?? node.fallback ?? null)
+        ? (own(own(sources, node.source), node.field) ?? node.fallback ?? null)
         : null;
       const series = parseSeries(raw);
       const last = series.length > 0 ? series[series.length - 1] : null;
@@ -729,7 +836,7 @@ export function WidgetPreviewCard({ code }: { code: string }) {
     let need = false;
     const visit = (n: WNode) => {
       if (n.binding === "BATTERY") need = true;
-      if (n.binding === "DATA" && n.source && spec.data?.sources[n.source]?.system === "BATTERY") need = true;
+      if (n.binding === "DATA" && n.source && own(spec.data?.sources, n.source)?.system === "BATTERY") need = true;
       n.children.forEach(visit);
     };
     visit(spec.root);
@@ -767,14 +874,15 @@ export function WidgetPreviewCard({ code }: { code: string }) {
       const collected: Record<string, Record<string, string>> = {};
       for (const [key, source] of Object.entries(data)) {
         if (signal.aborted) return;
-        if (source.type === "HTTP") continue; // placeholder note covers it
         let values: Record<string, string> | null = null;
-        try {
-          if (source.type === "STATIC") values = source.value;
-          else if (source.type === "SYSTEM") values = await systemValues(source.system ?? "", readFlat, signal);
-          else if (source.type === "SCRIPT") values = await scriptValues(source, batteryValue, collected, signal);
-        } catch {
-          values = null;
+        if (source.type !== "HTTP") {
+          try {
+            if (source.type === "STATIC") values = source.value;
+            else if (source.type === "SYSTEM") values = await systemValues(source.system ?? "", readFlat, signal);
+            else if (source.type === "SCRIPT") values = await scriptValues(source, batteryValue, collected, signal);
+          } catch {
+            values = null;
+          }
         }
         const picked = values && Object.keys(values).length > 0
           ? values

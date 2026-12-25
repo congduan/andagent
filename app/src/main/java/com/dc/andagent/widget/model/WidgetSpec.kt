@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package com.dc.andagent.widget.model
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -55,6 +58,14 @@ enum class NodeType { COLUMN, ROW, TEXT, SPACER, PROGRESS, IMAGE, GAUGE, CHART }
 enum class Binding { LITERAL, DATE, BATTERY, COUNTDOWN, DATA }
 
 @Serializable
+data class VisibilityRule(
+    val source: String,
+    val field: String,
+    val op: String = "eq",
+    val value: String = ""
+)
+
+@Serializable
 data class WidgetNode(
     val type: NodeType,
     val text: String = "",
@@ -75,6 +86,8 @@ data class WidgetNode(
     val image: String? = null,
     /** Explicit height in dp; 0 = type default. */
     val height: Int = 0,
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val visibleIf: VisibilityRule? = null,
     val children: List<WidgetNode> = emptyList()
 )
 
@@ -130,6 +143,14 @@ object SpecCodec {
             obj["image"]?.let { v ->
                 require(v is JsonNull || (v is JsonPrimitive && v.isString)) { "image 须为字符串" }
             }
+            obj["visibleIf"]?.let { v ->
+                require(v is JsonObject) { "visibleIf 须为对象" }
+                for (key in listOf("source", "field", "op", "value")) {
+                    v[key]?.let { field ->
+                        require(field is JsonPrimitive && field.isString) { "visibleIf.$key 须为字符串" }
+                    }
+                }
+            }
             (obj["children"] as? JsonArray)?.forEach { visit(it) }
         }
         visit((root as? JsonObject)?.get("root"))
@@ -149,6 +170,7 @@ object SpecCodec {
         require(color.matches(spec.background)) { "背景须为 #RRGGBB 或 #AARRGGBB" }
         require(spec.padding in 0..32) { "组件边距须为 0–32" }
         require(spec.root.type in setOf(NodeType.COLUMN, NodeType.ROW)) { "根节点必须是 COLUMN 或 ROW" }
+        require(spec.root.visibleIf == null) { "根节点不支持 visibleIf" }
         validateData(spec)
         var count = 0
         fun visit(node: WidgetNode, depth: Int) {
@@ -173,6 +195,13 @@ object SpecCodec {
                 require(clickUri.matches(click)) { "点击链接须为 scheme://… 形式" }
                 val scheme = click.substringBefore(':').lowercase()
                 require(scheme !in blockedSchemes) { "不支持 $scheme: 链接" }
+            }
+            node.visibleIf?.let { rule ->
+                require(sourceKey.matches(rule.source)) { "visibleIf.source 格式错误" }
+                require(fieldKey.matches(rule.field)) { "visibleIf.field 格式错误" }
+                require(rule.op in WidgetNodeRules.VISIBLE_OPS) { "visibleIf.op 仅支持 eq/ne/lt/le/gt/ge/empty/notEmpty" }
+                require(rule.value.length <= MAX_VALUE_CHARS) { "visibleIf.value 不能超过 400 字" }
+                require(spec.data?.sources?.containsKey(rule.source) == true) { "visibleIf 引用了未定义的数据源 ${rule.source}" }
             }
             val container = node.type == NodeType.ROW || node.type == NodeType.COLUMN
             require(container || node.children.isEmpty()) { "只有布局节点能包含子节点" }

@@ -4,6 +4,7 @@ import com.dc.andagent.widget.model.Binding
 import com.dc.andagent.widget.model.Bindings
 import com.dc.andagent.widget.model.DataSnapshot
 import com.dc.andagent.widget.model.NodeType
+import com.dc.andagent.widget.model.VisibilityRule
 import com.dc.andagent.widget.model.WidgetNode
 import com.dc.andagent.widget.model.WidgetNodeRules
 import org.junit.Assert.assertEquals
@@ -188,5 +189,112 @@ class WidgetNodeRulesTest {
         // Float ratio would overflow to Infinity here; the capped Double loop must stay bounded.
         assertEquals(1 shl 28, WidgetNodeRules.decodeSampleSize(Int.MAX_VALUE, Int.MAX_VALUE, 1, 1))
         assertEquals(1, WidgetNodeRules.decodeSampleSize(1, 1, Int.MAX_VALUE, Int.MAX_VALUE))
+    }
+
+    private fun visible(op: String, value: String, actual: String?): Boolean {
+        val node = WidgetNode(NodeType.TEXT, visibleIf = VisibilityRule("s", "f", op, value))
+        val sources = if (actual == null) emptyMap() else mapOf("s" to mapOf("f" to actual))
+        return WidgetNodeRules.isVisible(node, DataSnapshot(LocalDate.now(), 50, sources))
+    }
+
+    @Test fun visibilityEqNeComparesNumbersNumericallyAndStringsRaw() {
+        assertTrue(visible("eq", "20", "20.0"))
+        assertTrue(visible("eq", "1e2", "100"))
+        assertTrue(visible("eq", "0", "-0"))
+        assertTrue(visible("eq", "-0.0", "0"))
+        assertFalse(visible("eq", "20", "20.1"))
+        assertTrue(visible("ne", "20", "20.0") == false)
+        assertTrue(visible("ne", "20", "21"))
+        assertTrue(visible("eq", "abc", "abc"))
+        assertFalse(visible("eq", "ABC", "abc"))
+        assertFalse(visible("eq", " 1", "1"))
+        assertFalse(visible("eq", "1", " 1"))
+        assertTrue(visible("ne", "abc", "abd"))
+    }
+
+    @Test fun visibilityOrderingRequiresFiniteDecimals() {
+        assertTrue(visible("lt", "20", "19.9"))
+        assertFalse(visible("lt", "20", "20"))
+        assertTrue(visible("le", "20", "20"))
+        assertFalse(visible("le", "20", "20.1"))
+        assertTrue(visible("gt", "20", "20.1"))
+        assertFalse(visible("gt", "20", "20"))
+        assertTrue(visible("ge", "20", "20"))
+        assertFalse(visible("ge", "20", "19.9"))
+        // Non-decimal actual or rule value always yields false, including overflow and hex.
+        assertFalse(visible("lt", "20", "abc"))
+        assertFalse(visible("lt", "abc", "1"))
+        assertFalse(visible("gt", "1e400", "1"))
+        assertFalse(visible("lt", "20", "1e400"))
+        assertFalse(visible("lt", "20", "0x10"))
+        assertFalse(visible("eq", "16", "0x10"))
+        assertFalse(visible("eq", "1e400", "1e999"))
+        // Trailing newline is not decimal whitespace: both sides treat it as a raw string.
+        assertFalse(visible("lt", "20", "20\n"))
+        assertFalse(visible("eq", "20", "20\n"))
+        assertTrue(visible("eq", "20\n", "20\n"))
+        // 1e400 is not a number, so eq falls back to raw string comparison.
+        assertTrue(visible("eq", "1e400", "1e400"))
+    }
+
+    @Test fun visibilityEmptyUsesAsciiWhitespaceOnly() {
+        assertTrue(visible("empty", "", null))
+        assertTrue(visible("empty", "", ""))
+        assertTrue(visible("empty", "", "   "))
+        assertTrue(visible("empty", "", " \t\n\r\u000B\u000C "))
+        assertFalse(visible("empty", "", " x "))
+        assertTrue(visible("notEmpty", "", " x "))
+        assertFalse(visible("notEmpty", "", ""))
+        assertFalse(visible("notEmpty", "", null))
+        // NBSP is not ASCII whitespace on either side.
+        assertFalse(visible("empty", "", "\u00a0"))
+        assertTrue(visible("notEmpty", "", "\u00a0"))
+    }
+
+    @Test fun visibilityMissingValueRules() {
+        assertTrue(visible("eq", "", null))
+        assertFalse(visible("eq", "0", null))
+        assertFalse(visible("ne", "", null))
+        assertTrue(visible("ne", "0", null))
+        assertFalse(visible("lt", "20", null))
+        assertFalse(visible("le", "20", null))
+        assertFalse(visible("gt", "20", null))
+        assertFalse(visible("ge", "20", null))
+        assertTrue(visible("empty", "", null))
+        assertFalse(visible("notEmpty", "", null))
+    }
+
+    @Test fun visibilityUnknownOpDefaultsVisible() {
+        assertTrue(visible("contains", "x", "x"))
+    }
+
+    @Test fun pruneHiddenDropsSubtreesAndKeepsVisibleContainers() {
+        val hide = VisibilityRule("s", "flag", "eq", "on")
+        val root = WidgetNode(
+            NodeType.COLUMN,
+            children = listOf(
+                WidgetNode(
+                    NodeType.COLUMN,
+                    visibleIf = hide,
+                    children = listOf(WidgetNode(NodeType.TEXT, text = "ghost")),
+                ),
+                WidgetNode(
+                    NodeType.COLUMN,
+                    children = listOf(
+                        WidgetNode(NodeType.TEXT, text = "hidden", visibleIf = hide),
+                        WidgetNode(NodeType.TEXT, text = "shown"),
+                    ),
+                ),
+                WidgetNode(NodeType.TEXT, text = "hiddenLeaf", visibleIf = hide),
+            ),
+        )
+        val data = DataSnapshot(LocalDate.now(), 50, mapOf("s" to mapOf("flag" to "off")))
+        val pruned = WidgetNodeRules.pruneHidden(root, data)
+        assertEquals(1, pruned.children.size)
+        val container = pruned.children[0]
+        assertEquals(NodeType.COLUMN, container.type)
+        assertEquals(listOf("shown"), container.children.map { it.text })
+        // The visible container itself is preserved.
+        assertEquals(NodeType.COLUMN, container.type)
     }
 }

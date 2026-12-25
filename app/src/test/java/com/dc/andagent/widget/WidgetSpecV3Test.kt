@@ -164,4 +164,48 @@ class WidgetSpecV3Test {
         assertEquals("content://com.example/a/1", decoded.root.children[0].image)
         assertEquals(64, decoded.root.children[0].height)
     }
+
+    @Test fun visibleIfRoundTripsOnLeafAndContainerNodes() {
+        roundTrip(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","op":"lt","value":"20"}}""", staticData))
+        roundTrip(column("""{"type":"GAUGE","binding":"LITERAL","visibleIf":{"source":"s","field":"x","op":"notEmpty"}}""", staticData))
+        roundTrip(column("""{"type":"COLUMN","visibleIf":{"source":"s","field":"x","op":"eq","value":"1"},"children":[{"type":"TEXT","text":"a"}]}""", staticData))
+        roundTrip(column("""{"type":"ROW","children":[{"type":"SPACER","visibleIf":{"source":"s","field":"x","op":"empty"}},{"type":"PROGRESS","visibleIf":{"source":"s","field":"x","op":"ge","value":"0"}}]}""", staticData))
+    }
+
+    @Test fun rejectsRootVisibleIf() {
+        reject(spec(
+            root = """{"type":"COLUMN","visibleIf":{"source":"s","field":"x","op":"eq","value":"1"},"children":[]}""",
+            data = staticData,
+        ))
+    }
+
+    @Test fun rejectsVisibleIfUndefinedSource() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"nope","field":"x","op":"eq","value":"1"}}""", staticData))
+    }
+
+    @Test fun rejectsVisibleIfInvalidOp() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","op":"contains","value":"1"}}""", staticData))
+    }
+
+    @Test fun rejectsVisibleIfNonStringFields() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","op":"eq","value":123}}""", staticData))
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","op":1}}""", staticData))
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":1,"field":"x"}}""", staticData))
+    }
+
+    @Test fun rejectsVisibleIfNonObject() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":[]}""", staticData))
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":"x"}""", staticData))
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":null}""", staticData))
+    }
+
+    @Test fun rejectsVisibleIfInvalidSourceOrFieldFormat() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"Bad-Key","field":"x"}}""", staticData))
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"1bad"}}""", staticData))
+    }
+
+    @Test fun rejectsVisibleIfValueTooLong() {
+        reject(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","value":"${"a".repeat(401)}"}}""", staticData))
+        SpecCodec.decode(column("""{"type":"TEXT","text":"hi","visibleIf":{"source":"s","field":"x","value":"${"a".repeat(400)}"}}""", staticData))
+    }
 }
