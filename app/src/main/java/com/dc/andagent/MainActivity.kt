@@ -761,7 +761,7 @@ class MainActivity : ComponentActivity() {
         // R73: http_request (generic client, http:// allowed for LAN devices) + lan_scan (LAN probe).
         tools.putAll(HTTP_TOOLS.associateWith { HttpTool(it, appContext) })
         // R144: pcap/pcapng 抓包分析三工具（只读，流式解析，纯 JVM 核心）。
-        tools.putAll(PCAP_TOOLS.associateWith { PcapTool(it) })
+        tools.putAll(PCAP_TOOLS.associateWith { PcapTool(it, File(appContext.filesDir, "vpn")) })
         // R144 (Roadmap R78 a): MQTT 三工具 mqtt_pub / mqtt_sub / mqtt_status（LAN broker 发布与订阅窗口）。
         tools.putAll(MQTT_TOOLS.associateWith { MqttTool(appContext, it) })
         // R79 (Roadmap): miIO LAN 协议 PoC 三工具 miio_discover / miio_send / miio_info（UDP 54321，真机覆盖看运气，不承诺全设备支持）。

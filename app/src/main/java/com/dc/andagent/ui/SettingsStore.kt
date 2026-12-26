@@ -66,7 +66,12 @@ class SettingsStore(context: Context) {
                 "未授权时说明需要用户在系统弹窗中点一次「立即开始」。\n" +
                 "SSH 运维：凭据用 credential=nickname 引用本机加密保存的凭据（密码永不在对话中传递，也不要向用户索要密码）；" +
                 "ssh_connect 首次连接需确认主机指纹，ssh_exec 执行命令，破坏性命令（rm -rf、systemctl restart、mkfs 等）会请求确认。\n" +
-                "写入类操作（日历新增/删除）执行前先向用户说明将要修改的内容。"
+                "写入类操作（日历新增/删除）执行前先向用户说明将要修改的内容。\n" +
+                "本地 VPN：vpn_start / vpn_stop / vpn_status 控制 DNS 层广告拦截（纯应用权限，只接管 DNS，不影响正常上网）；" +
+                "vpn_traffic 统计全机分应用流量；vpn_split 按应用分流；vpn_hosts 管理拦截域名；vpn_diag 查看 DNS 日志与导出 pcap。" +
+                "流量分析闭环：vpn_diag(action=pcap) 返回的加密 path 可直接传给 pcap_summary/pcap_dns/pcap_http 自动解密解析（无需明文导出）；" +
+                "DNS 日志始终含域名，pcap 默认元数据只含五元组/长度，需要 pcap 报文载荷才 payload_capture=true；重启 vpn_start 会清空上次会话日志，先分析现有证据；" +
+                "DNS 日志无法归因到具体 App（App 归因只能参考 vpn_traffic 时间窗排行）。"
     }
 
     init {

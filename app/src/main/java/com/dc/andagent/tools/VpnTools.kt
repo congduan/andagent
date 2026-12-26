@@ -16,6 +16,7 @@ import com.dc.andagent.vpn.AndagentVpnService
 import com.dc.andagent.vpn.DnsEvent
 import com.dc.andagent.vpn.HostsRules
 import com.dc.andagent.vpn.PcapVault
+import com.dc.andagent.vpn.VpnAnalysisRules
 import com.dc.andagent.vpn.VpnConsentBridge
 import com.dc.andagent.vpn.VpnConsentActivity
 import com.dc.andagent.vpn.VpnStore
@@ -68,7 +69,7 @@ class VpnTool(
             "开启本地 VPN（无需 root）：建立 tun 并把系统 DNS 指向虚拟 DNS 服务器，做 hosts 级广告拦截与 DNS 抓包。" +
                 "只接管 DNS，不影响正常上网。可顺带设置按应用分流（split_mode + packages）。" +
                 "首次会弹出一次系统 VPN 授权，之后全自动。" +
-                "默认只记五元组元数据，payload_capture=true 才记录 DNS 载荷（域名/应答）。"
+                "DNS 日志始终记录域名/结果；pcap 抓包默认只留五元组/长度元数据，payload_capture=true 才在 pcap 里保存完整报文载荷（含 DNS 域名/应答）。"
         "vpn_stop" -> "关闭本地 VPN，恢复系统 DNS。"
         "vpn_status" ->
             "查看本地 VPN 状态：是否运行、运行时长、分流模式与名单、规则数量、拦截/转发计数、" +
@@ -85,7 +86,8 @@ class VpnTool(
         "vpn_diag" ->
             "网络诊断：DNS 查询日志（域名/类型/耗时/结果）、被拦截域名排行、导出标准 pcap（可拖进 Wireshark）、" +
                 "清空日志。用于定位「哪个 App 在偷偷连广告」或「DNS 为什么慢」。" +
-                "pcap：默认加密写入 app 私有目录（AES-256-GCM，AndroidKeyStore），需明文/共享时传 plaintext=true + confirm=true。"
+                "pcap：默认加密写入 app 私有目录（AES-256-GCM，AndroidKeyStore），需明文/共享时传 plaintext=true + confirm=true。" +
+                "summary 返回 payloadCapture/nextSteps/limits 分析闭环建议；action=pcap 导出的加密 path 可直接传给 pcap_summary/pcap_dns/pcap_http 自动解密解析（无需明文导出）"
         else -> "本地 VPN 工具"
     }
 
@@ -95,7 +97,7 @@ class VpnTool(
             "packages" to strParam("可选：逗号分隔的包名，配合 split_mode"),
             "block_ads" to boolParam("可选：是否开启 hosts 广告拦截，默认保持当前设置"),
             "upstream" to strParam("可选：上游 DNS，如 1.1.1.1 或 1.1.1.1,223.5.5.5；传 system 表示跟随物理网络"),
-            "payload_capture" to boolParam("可选：true 才记录 DNS 载荷（域名/应答），默认 false 只记五元组元数据"),
+            "payload_capture" to boolParam("可选：默认 false 时 pcap 只留五元组/长度元数据；true 才在 pcap 里保存完整报文载荷（含 DNS 域名/应答），DNS 日志不受此开关影响"),
         )
         "vpn_stop" -> schemaOf()
         "vpn_status" -> schemaOf()
@@ -709,11 +711,12 @@ class VpnTool(
         val service = AndagentVpnService.instance
         val running = service?.runningFlag() == true
         val snapshot = VpnTelemetry.snapshot()
+        val privateDns = service?.privateDnsActive() ?: false
         val failures = VpnTelemetry.recent(limit * 2).filter { it.result == "failed" }.take(limit)
         return buildJsonObject {
             put("running", running)
             if (running) put("sessionSeconds", service?.sessionSeconds() ?: 0)
-            put("privateDns", service?.privateDnsActive() ?: false)
+            put("privateDns", privateDns)
             put("stats", statsJson())
             putJsonArray("topBlocked") {
                 for ((domain, hits) in VpnTelemetry.topBlocked(limit)) {
@@ -727,12 +730,23 @@ class VpnTool(
             val slow = VpnTelemetry.recent(limit * 2).filter { it.result == "forwarded" }.sortedByDescending { it.elapsedMs }.take(5)
             putJsonArray("slowestQueries") { slow.forEach { add(eventJson(it)) } }
             putJsonArray("advice") {
-                if (!running) add("VPN 未运行：先调用 vpn_start 才能抓到 DNS 流量")
+                VpnAnalysisRules.stoppedAdvice(
+                    running = running,
+                    dnsQueries = snapshot["dnsQueries"] ?: 0L,
+                    capturedPackets = snapshot["capturedPackets"] ?: 0L,
+                )?.let { add(it) }
                 if ((snapshot["dnsFailed"] ?: 0L) > 0L) add("存在上游 DNS 失败，可在 vpn_start 里指定更稳定的 upstream（如 223.5.5.5）")
-                if (service?.privateDnsActive() == true) add("系统「私人 DNS」已开启，会绕过本 VPN：请在网络设置里关闭")
-                if ((snapshot["capturedPackets"] ?: 0L) > 0L) add("vpn_diag(action=pcap) 导出加密 pcap 到私有目录；元数据模式下不含域名载荷")
+                if (privateDns) add("系统「私人 DNS」已开启，会绕过本 VPN：请在网络设置里关闭")
+                if ((snapshot["capturedPackets"] ?: 0L) > 0L) add("vpn_diag(action=pcap) 导出加密 pcap 到私有目录；元数据模式下 pcap 不含 DNS 载荷（域名可看 vpn_diag(action=dns) 日志）")
                 if (running && (snapshot["packetsIn"] ?: 0L) == 0L) add("运行中但 tun 里没有任何报文：系统 DNS 应指向 ${AndagentVpnService.DNS_ADDRESS}，并检查分流名单是否漏掉发起查询的应用")
             }
+            VpnAnalysisRules.summaryExtrasJson(
+                running = running,
+                payloadCapture = VpnTelemetry.payloadCapture,
+                dnsQueries = snapshot["dnsQueries"] ?: 0L,
+                capturedPackets = snapshot["capturedPackets"] ?: 0L,
+                privateDns = privateDns,
+            ).forEach { (key, value) -> put(key, value) }
         }.toString()
     }
 
@@ -777,7 +791,7 @@ class VpnTool(
                 put(
                     "warning",
                     if (payloadOn) "明文 pcap 含 DNS 载荷，请自行注意隐私，用完可删"
-                    else "当前快照为元数据模式：明文 pcap 只含五元组/长度，不含域名载荷",
+                    else "当前快照为元数据模式：明文 pcap 只含五元组/长度，不含报文载荷（域名可看 vpn_diag(action=dns)）",
                 )
             }.toString()
         }
@@ -789,7 +803,7 @@ class VpnTool(
             "已导出 $count 个报文"
         }
         val note = if (!payloadOn) {
-            baseNote + "；当前快照不含 DNS 载荷（只含五元组/长度元数据）；如需域名载荷请 vpn_start(payload_capture=true) 后重新抓包再导出"
+            baseNote + "；当前 pcap 为元数据模式（只含五元组/长度，不含报文载荷）；域名可看 vpn_diag(action=dns)，pcap 要含载荷需 vpn_start(payload_capture=true) 后重新抓包再导出"
         } else {
             baseNote
         }
