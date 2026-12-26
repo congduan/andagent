@@ -173,6 +173,7 @@ class AndagentVpnService : VpnService() {
         val store = VpnStore.from(this)
         rules = store.activeRules()
         blockStyle = store.blockStyle
+        VpnTelemetry.setPayloadCapture(store.payloadCapture)
         cachedUpstream = emptyList()
         cachedUpstreamAt = 0
     }
@@ -203,6 +204,7 @@ class AndagentVpnService : VpnService() {
         val store = VpnStore.from(this)
         reloadRules()
         VpnTelemetry.beginSession()
+        VpnTelemetry.setPayloadCapture(store.payloadCapture)
         sessionStart = System.currentTimeMillis()
 
         val builder = Builder()
@@ -275,7 +277,7 @@ class AndagentVpnService : VpnService() {
         val question = DnsPacket.parse(payload) ?: return
 
         val now = System.currentTimeMillis()
-        VpnTelemetry.capture(now, buffer.copyOf(length), outbound = true)
+        VpnTelemetry.capture(now, buffer, outbound = true, length = length)
 
         val rule = HostsRules.matchedRule(question.name, rules)
         if (rule != null) {
@@ -359,7 +361,7 @@ class AndagentVpnService : VpnService() {
         synchronized(writeLock) {
             try {
                 output?.write(packet)
-                VpnTelemetry.capture(System.currentTimeMillis(), packet, outbound = false)
+                VpnTelemetry.capture(System.currentTimeMillis(), packet, outbound = false, length = packet.size)
             } catch (_: Exception) {
                 VpnTelemetry.onWriteFailure()
             }

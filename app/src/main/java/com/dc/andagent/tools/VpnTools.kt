@@ -15,6 +15,7 @@ import com.dc.andagent.i18n.tr
 import com.dc.andagent.vpn.AndagentVpnService
 import com.dc.andagent.vpn.DnsEvent
 import com.dc.andagent.vpn.HostsRules
+import com.dc.andagent.vpn.PcapVault
 import com.dc.andagent.vpn.VpnConsentBridge
 import com.dc.andagent.vpn.VpnConsentActivity
 import com.dc.andagent.vpn.VpnStore
@@ -37,6 +38,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /** R120: 本地 VPN 工具族（VpnService，纯应用权限）。 */
 val VPN_TOOLS = listOf(
@@ -65,11 +67,12 @@ class VpnTool(
         "vpn_start" ->
             "开启本地 VPN（无需 root）：建立 tun 并把系统 DNS 指向虚拟 DNS 服务器，做 hosts 级广告拦截与 DNS 抓包。" +
                 "只接管 DNS，不影响正常上网。可顺带设置按应用分流（split_mode + packages）。" +
-                "首次会弹出一次系统 VPN 授权，之后全自动。"
+                "首次会弹出一次系统 VPN 授权，之后全自动。" +
+                "默认只记五元组元数据，payload_capture=true 才记录 DNS 载荷（域名/应答）。"
         "vpn_stop" -> "关闭本地 VPN，恢复系统 DNS。"
         "vpn_status" ->
             "查看本地 VPN 状态：是否运行、运行时长、分流模式与名单、规则数量、拦截/转发计数、" +
-                "上游 DNS、私人 DNS 是否开启。未运行时也会返回当前配置。"
+                "抓包模式（默认元数据 / payload_capture 载荷）、上游 DNS、私人 DNS 是否开启。未运行时也会返回当前配置。"
         "vpn_traffic" ->
             "全机流量统计（NetworkStatsManager，需「使用情况访问」权限）：按时间窗返回各应用的" +
                 "Wi-Fi/移动网络收发字节，排序取前 N 个，同时给出设备总量与本应用实时值。"
@@ -81,7 +84,8 @@ class VpnTool(
                 "开关拦截、切换拦截应答（0.0.0.0 或 NXDOMAIN）。规则改动立即生效。"
         "vpn_diag" ->
             "网络诊断：DNS 查询日志（域名/类型/耗时/结果）、被拦截域名排行、导出标准 pcap（可拖进 Wireshark）、" +
-                "清空日志。用于定位「哪个 App 在偷偷连广告」或「DNS 为什么慢」。"
+                "清空日志。用于定位「哪个 App 在偷偷连广告」或「DNS 为什么慢」。" +
+                "pcap：默认加密写入 app 私有目录（AES-256-GCM，AndroidKeyStore），需明文/共享时传 plaintext=true + confirm=true。"
         else -> "本地 VPN 工具"
     }
 
@@ -91,6 +95,7 @@ class VpnTool(
             "packages" to strParam("可选：逗号分隔的包名，配合 split_mode"),
             "block_ads" to boolParam("可选：是否开启 hosts 广告拦截，默认保持当前设置"),
             "upstream" to strParam("可选：上游 DNS，如 1.1.1.1 或 1.1.1.1,223.5.5.5；传 system 表示跟随物理网络"),
+            "payload_capture" to boolParam("可选：true 才记录 DNS 载荷（域名/应答），默认 false 只记五元组元数据"),
         )
         "vpn_stop" -> schemaOf()
         "vpn_status" -> schemaOf()
@@ -114,6 +119,8 @@ class VpnTool(
         "vpn_diag" -> schemaOf(
             "action" to strParam("summary（默认）/ dns / blocked / pcap / clear"),
             "limit" to intParam("返回条数，默认 40，范围 1..500"),
+            "plaintext" to boolParam("可选：true 时把 pcap 解密后写明文到 Download/andagent/vpn（需同时 confirm=true）"),
+            "confirm" to boolParam("导出明文 pcap 的确认标记"),
         )
         else -> schemaOf()
     }
@@ -153,6 +160,10 @@ class VpnTool(
         }
         args.strArg("upstream")?.let {
             store.upstream = if (it.equals("system", true) || it.equals("auto", true)) "" else it
+            changed = true
+        }
+        args.boolArg("payload_capture")?.let {
+            store.payloadCapture = it
             changed = true
         }
 
@@ -242,6 +253,7 @@ class VpnTool(
         val running = service?.runningFlag() == true
         return buildJsonObject {
             put("running", running)
+            put("payloadCapture", store.payloadCapture)
             if (running) {
                 put("sessionSeconds", service?.sessionSeconds() ?: 0)
             }
@@ -301,6 +313,8 @@ class VpnTool(
         put("dnsForwarded", snapshot["dnsForwarded"] ?: 0)
         put("dnsFailed", snapshot["dnsFailed"] ?: 0)
         put("capturedPackets", snapshot["capturedPackets"] ?: 0)
+        put("metadataOnlyPackets", snapshot["metadataOnlyPackets"] ?: 0)
+        put("payloadCapture", VpnTelemetry.payloadCapture)
         put("blockRate", run {
             val total = (snapshot["dnsQueries"] ?: 0)
             if (total <= 0) "0%" else "${(snapshot["dnsBlocked"] ?: 0) * 100 / total}%"
@@ -668,7 +682,7 @@ class VpnTool(
                     }
                 }
             }.toString()
-            "pcap" -> exportPcap()
+            "pcap" -> exportPcap(args)
             "clear" -> {
                 VpnTelemetry.clearLogs()
                 buildJsonObject {
@@ -716,31 +730,78 @@ class VpnTool(
                 if (!running) add("VPN 未运行：先调用 vpn_start 才能抓到 DNS 流量")
                 if ((snapshot["dnsFailed"] ?: 0L) > 0L) add("存在上游 DNS 失败，可在 vpn_start 里指定更稳定的 upstream（如 223.5.5.5）")
                 if (service?.privateDnsActive() == true) add("系统「私人 DNS」已开启，会绕过本 VPN：请在网络设置里关闭")
-                if ((snapshot["capturedPackets"] ?: 0L) > 0L) add("可用 vpn_diag(action=pcap) 导出 pcap，在 Wireshark 里查看")
+                if ((snapshot["capturedPackets"] ?: 0L) > 0L) add("vpn_diag(action=pcap) 导出加密 pcap 到私有目录；元数据模式下不含域名载荷")
                 if (running && (snapshot["packetsIn"] ?: 0L) == 0L) add("运行中但 tun 里没有任何报文：系统 DNS 应指向 ${AndagentVpnService.DNS_ADDRESS}，并检查分流名单是否漏掉发起查询的应用")
             }
         }.toString()
     }
 
-    private suspend fun exportPcap(): String {
-        permissions.ensure(listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "andagent/vpn",
-        )
-        if (!directory.exists() && !directory.mkdirs()) {
-            throw IllegalStateException("无法创建目录 ${directory.absolutePath}")
+    private suspend fun exportPcap(args: JsonObject): String {
+        val snapshot = VpnTelemetry.exportPcapSnapshot()
+        val bytes = snapshot.bytes
+        val count = snapshot.packets
+        val payloadOn = snapshot.hasPayload
+        val plaintext = args.boolArg("plaintext") == true
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) +
+            "-" + UUID.randomUUID().toString().take(8)
+        val format = "pcap / LINKTYPE_RAW（Wireshark、tcpdump 可直接打开）"
+
+        if (plaintext) {
+            if (args.boolArg("confirm") != true) {
+                return "ERROR: 明文导出会把 DNS 载荷（含查询域名）写到公共 Download 目录；请显式传 confirm=true 确认"
+            }
+            permissions.ensure(listOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+            val directory = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "andagent/vpn",
+            )
+            if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
+                throw IllegalStateException("无法创建目录 ${directory.absolutePath}")
+            }
+            // 先在私有目录留一份加密存档，再解密出明文副本（明文只在用户显式 confirm 后落到公共目录）
+            val encrypted = PcapVault.writeEncrypted(context, bytes, stamp)
+            val decrypted = PcapVault.readDecrypted(encrypted)
+                ?: throw IllegalStateException("加密 pcap 解密失败，未导出明文")
+            val file = File(directory, encrypted.name.removeSuffix(".enc"))
+            file.writeBytes(decrypted)
+            return buildJsonObject {
+                put("ok", true)
+                put("path", file.absolutePath)
+                put("encryptedPath", encrypted.absolutePath)
+                put("packets", count)
+                put("sizeBytes", file.length())
+                put("encrypted", false)
+                put("plaintext", true)
+                put("payloadCaptured", payloadOn)
+                put("format", format)
+                put(
+                    "warning",
+                    if (payloadOn) "明文 pcap 含 DNS 载荷，请自行注意隐私，用完可删"
+                    else "当前快照为元数据模式：明文 pcap 只含五元组/长度，不含域名载荷",
+                )
+            }.toString()
         }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val file = File(directory, "vpn-$stamp.pcap")
-        val count = VpnTelemetry.exportPcap(file)
+
+        val file = PcapVault.writeEncrypted(context, bytes, stamp)
+        val baseNote = if (count == 0) {
+            "缓冲为空：VPN 运行期间才会记录 DNS 报文"
+        } else {
+            "已导出 $count 个报文"
+        }
+        val note = if (!payloadOn) {
+            baseNote + "；当前快照不含 DNS 载荷（只含五元组/长度元数据）；如需域名载荷请 vpn_start(payload_capture=true) 后重新抓包再导出"
+        } else {
+            baseNote
+        }
         return buildJsonObject {
             put("ok", true)
             put("path", file.absolutePath)
             put("packets", count)
             put("sizeBytes", file.length())
-            put("format", "pcap / LINKTYPE_RAW（Wireshark、tcpdump 可直接打开）")
-            put("note", if (count == 0) "缓冲为空：VPN 运行期间才会记录 DNS 报文" else "已导出 $count 个报文")
+            put("encrypted", true)
+            put("payloadCaptured", payloadOn)
+            put("format", format)
+            put("note", note)
         }.toString()
     }
 

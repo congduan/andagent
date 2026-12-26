@@ -24,6 +24,7 @@ class VpnStore(private val prefs: SharedPreferences) {
         private const val KEY_HOSTS = "hosts_domains"
         private const val KEY_UPSTREAM = "dns_upstream"
         private const val KEY_BLOCK_STYLE = "block_style"
+        private const val KEY_PAYLOAD_CAPTURE = "payload_capture"
 
         private const val MAX_RULES = 50_000
 
@@ -72,6 +73,13 @@ class VpnStore(private val prefs: SharedPreferences) {
                 KEY_BLOCK_STYLE,
                 if (value.equals(DnsPacket.STYLE_NXDOMAIN, ignoreCase = true)) DnsPacket.STYLE_NXDOMAIN else DnsPacket.STYLE_ZERO,
             ).apply()
+        }
+
+    /** 是否记录 pcap 完整载荷（DNS 域名/应答）；默认 false，只记五元组元数据。 */
+    var payloadCapture: Boolean
+        get() = prefs.getBoolean(KEY_PAYLOAD_CAPTURE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PAYLOAD_CAPTURE, value).apply()
         }
 
     /** 自定义上游 DNS，空串 = 跟随物理网络的 DNS。 */
