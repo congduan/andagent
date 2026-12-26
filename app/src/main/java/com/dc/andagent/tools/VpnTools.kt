@@ -67,7 +67,7 @@ class VpnTool(
     override val description: String = when (name) {
         "vpn_start" ->
             "开启本地 VPN（无需 root）：建立 tun 并把系统 DNS 指向虚拟 DNS 服务器，做 hosts 级广告拦截与 DNS 抓包。" +
-                "只接管 DNS，不影响正常上网。可顺带设置按应用分流（split_mode + packages）。" +
+                "只接管 DNS，不影响正常上网。不做全量 TCP 中继：非 DNS 流量不经过本 VPN。可顺带设置按应用分流（split_mode + packages）。" +
                 "首次会弹出一次系统 VPN 授权，之后全自动。" +
                 "DNS 日志始终记录域名/结果；pcap 抓包默认只留五元组/长度元数据，payload_capture=true 才在 pcap 里保存完整报文载荷（含 DNS 域名/应答）。"
         "vpn_stop" -> "关闭本地 VPN，恢复系统 DNS。"
@@ -87,7 +87,7 @@ class VpnTool(
             "网络诊断：DNS 查询日志（域名/类型/耗时/结果）、被拦截域名排行、导出标准 pcap（可拖进 Wireshark）、" +
                 "清空日志。用于定位「哪个 App 在偷偷连广告」或「DNS 为什么慢」。" +
                 "pcap：默认加密写入 app 私有目录（AES-256-GCM，AndroidKeyStore），需明文/共享时传 plaintext=true + confirm=true。" +
-                "summary 返回 payloadCapture/nextSteps/limits 分析闭环建议；action=pcap 导出的加密 path 可直接传给 pcap_summary/pcap_dns/pcap_http 自动解密解析（无需明文导出）"
+                "summary 返回 payloadCapture/nextSteps/limits 分析闭环建议；action=pcap 导出的加密 path 可直接传给 pcap_summary/pcap_dns/pcap_http 自动解密解析（无需明文导出）；limits 含不做全量 TCP 中继（非 DNS 流量不经本 VPN）的边界。"
         else -> "本地 VPN 工具"
     }
 

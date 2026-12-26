@@ -182,7 +182,13 @@ class VpnAnalysisRulesTest {
             "LIMITS 不得声称元数据模式没有域名日志",
             VpnAnalysisRules.LIMITS.none { it.contains("默认元数据模式不含域名载荷") },
         )
-        assertTrue(VpnAnalysisRules.LIMITS.size <= 5)
+        assertTrue(
+            "LIMITS 应含不做全量 TCP 中继边界",
+            VpnAnalysisRules.LIMITS.any {
+                it.contains("未实现全量 TCP 中继") && it.contains("非 DNS") && it.contains("不经过本 VPN")
+            },
+        )
+        assertTrue(VpnAnalysisRules.LIMITS.size <= 6)
     }
 
     @Test
@@ -214,6 +220,13 @@ class VpnAnalysisRulesTest {
         assertEquals(true, obj["payloadCapture"]!!.jsonPrimitive.boolean)
         assertEquals(VpnAnalysisRules.nextSteps(true, true, 3, 3, false).size, obj["nextSteps"]!!.jsonArray.size)
         assertEquals(VpnAnalysisRules.LIMITS.size, obj["limits"]!!.jsonArray.size)
+        assertTrue(
+            "summaryExtrasJson limits 应含不做全量 TCP 中继边界",
+            obj["limits"]!!.jsonArray.any {
+                val text = it.jsonPrimitive.content
+                text.contains("未实现全量 TCP 中继") && text.contains("非 DNS") && text.contains("不经过本 VPN")
+            },
+        )
 
         val off = VpnAnalysisRules.summaryExtrasJson(
             running = false, payloadCapture = false, dnsQueries = 0, capturedPackets = 0, privateDns = false,

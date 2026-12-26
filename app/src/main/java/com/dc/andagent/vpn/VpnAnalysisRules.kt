@@ -10,7 +10,7 @@ import kotlinx.serialization.json.putJsonArray
  * R145③：VPN 流量分析闭环规则（纯 JVM，无 Android 依赖）。
  *
  * [nextSteps] 确定性输出（顺序即执行顺序），每条都与真实状态绑定；
- * [LIMITS] 为固定局限声明，供 vpn_diag(summary) 原样返回。
+ * [LIMITS] 为固定局限声明（含不做全量 TCP 中继的边界），供 vpn_diag(summary) 原样返回。
  *
  * 注意：DNS 日志（vpn_diag action=dns/blocked）始终记录域名/结果，不受 payload_capture 影响；
  * payload_capture 只决定 pcap 报文缓冲是否保留完整载荷。VPN 停止后 VpnTelemetry 仍保留
@@ -94,5 +94,6 @@ object VpnAnalysisRules {
         "DNS 日志的 client 是 tun 虚拟地址，无法归因到具体 App（App 归因只能参考 vpn_traffic 流量排行与时间窗）",
         "元数据模式下 pcap 只含五元组/长度，不含报文载荷（DNS 日志仍含查询域名）",
         "「被拦截=命中 hosts 规则」，未命中不代表安全",
+        "未实现全量 TCP 中继：非 DNS 流量（HTTP/HTTPS 等）不经过本 VPN，hosts 拦截与 pcap 都看不到它们",
     )
 }
