@@ -1,4 +1,5 @@
 import { currentLanguage, translate } from "./i18n";
+import { findWidgetTemplate, widgetCatalogText, widgetTemplateIndexText, widgetTemplates } from "./widgetCatalog";
 import { appConfirm, appRichConfirm, buildDecisionSpec, cancelConfirmDialog, type DecisionParts } from "./ConfirmDialog";
 import { loadConfirmMode } from "./confirmMode";
 import { TOOL_DESTRUCTIVE, TOOL_META } from "./toolMeta";
@@ -87,7 +88,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "- 延时等待：wait 在自动化步骤之间阻塞等待，传 seconds（可小数）或 duration_ms，最长 60 秒；等待期间用户可点停止中断。",
   "- 反射桥：android_reflect 可查 AudioManager、MediaRouter、CameraManager/CameraCharacteristics、SensorManager、PowerManager、ActivityManager、ConnectivityManager、Build/SystemClock、Settings.System/Global/Secure、TelephonyManager、DisplayManager、PackageManager 白名单 API；批量声明的 api_* 工具见工具列表。优先用专门工具，反射做长尾查询。",
   "- 通用 Intent：intent_send 可发任意 action（拍照 IMAGE_CAPTURE / 分享 SEND / 选择器 PICK 等），不确定接收方先用 intent_resolve 探查；发给第三方 app 的标准 scheme 跳转优先 open_uri，特殊 action 才用 intent_send；自定义广播用 intent_broadcast（系统保护广播被拦截）。",
-  "- 桌面小组件：widget_generate 先规划 WidgetSpec v3 JSON，widget_save_and_pin 保存并请求添加；数据可绑定系统或 QuickJS 工具",
+  "- 桌面小组件：widget_generate 先规划 WidgetSpec v3 JSON，widget_save_and_pin 保存并请求添加；数据可绑定系统或 QuickJS 工具；可先用 widget_generate({template:\"<id>\"}) 取精修模板再微调",
   "- NFC：nfc_status / nfc_read（UID、tech 列表、NDEF）/ nfc_write_text / nfc_write_uri / nfc_write_raw（写 NDEF）/ nfc_hce_status；MIFARE 深度读写：nfc_mf_dump（Classic 逐扇区认证 + 全卡 hex/ASCII dump，存 .bin）/ nfc_mf_write_block（Classic 写块）/ nfc_ul_read / nfc_ul_write_page（Ultralight/NTAG 页读写）/ nfc_keys_manage（自定义 key 库，可导入 MCT/Proxmark3 字典）。贴卡类工具调用前先提示用户贴卡；碰卡拉起对话时该次贴卡数据已缓存，nfc_read 直接调用即得（无需再提示贴卡）、force=true 可强制重新贴卡读取实时数据；写类必须先说明改动并让用户确认。合规：MIFARE Classic 的 Crypto-1 已被破解，上述 MIFARE 读写工具仅可用于你自己拥有的卡或获得授权的安全测试，禁止用于未授权的卡片。",
   "- ISO-DEP APDU 透传：nfc_iso_dep_info（ATS/历史字节、最大传输长度、compact TLV）→ nfc_iso_dep_transceive（IsoDep.transceive，apdu 可多条 hex，aid 可先自动 SELECT，SW=61xx 自动 GET RESPONSE）用于公交卡余额、门禁卡、DESFire、电子护照。命中证件（eMRTD/eID）或支付类 AID 时工具返回 CONFIRM_REQUIRED：必须先向用户说明读什么、为什么读，取得当面同意后带 confirm_privacy=true 与 purpose=<如实转述用户用途> 重试，禁止自行编造 purpose；含写入/擦除/校验 PIN 指令需 confirm=true。",
   "- FeliCa（日系卡）：nfc_felica_info（IDm/PMm/系统码）/ nfc_felica_read_blocks（Read Without Encryption 读 16 字节块，服务码如 008B）/ nfc_felica_transceive（原始帧透传）。写/认证类命令需 confirm=true。",
@@ -105,7 +106,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "- 图片/相册的缩略图都由工具卡片自动渲染；不要输出 ```image / ```photos 围栏，也不要粘贴 base64 或 previewFence，只用文字说明结果、数量、savedPath 或 uri。",
   "- 需要拍照时输出 ```camera 围栏（如 {} 或 {\"facingMode\":\"environment\"}），用户会看到实时取景并点击拍照，照片自动存入相册并把路径回传对话。无 UI 的程序化拍摄用 camera_capture（camera2 静态拍照，可选前后置/分辨率/闪光）；录视频用 camera_record（MPEG-4，秒数可选）；识别二维码/条码用 camera_scan（对准后自动返回码文本）。",
   "- 相机手动与深度：camera_capture 支持 lens（ultrawide/tele/macro 物理镜头切换）、zoom（光学变焦比或数码裁切）、iso/exposure_ns（手动曝光，需 MANUAL_SENSOR）、ev、focus/focus_distance_cm；RAW(DNG) 用 camera_raw，深度图用 camera_depth（需 DEPTH_OUTPUT，可导 PLY 点云），连续帧/实时 CV 用 camera_stream（亮度/运动/条码/抽帧），夜景/HDR 等厂商扩展先 camera_extension extension=info 查支持项再拍。调参前先用 camera_info 看能力与镜头角色，不要凭空猜支持。",
-  "- 生成小组件后，把 WidgetSpec JSON 放入 ```widget 围栏让用户在对话内预览效果，确认后再 widget_save_and_pin。",
+  "- 生成小组件后，把 WidgetSpec JSON 放入 ```widget 围栏让用户在对话内预览效果，确认后再 widget_save_and_pin；可先用 widget_generate({template:\"<id>\"}) 取精修模板再微调。",
   "- 位置结果用 ```geo 块，内容为 {\"lat\":数字,\"lng\":数字,\"label\":字符串} 的 JSON；键值状态用 ```kv 块，内容为 JSON 对象或每行 label: value。",
   "- 用户想自己动手执行命令时，输出 ```terminal 围栏（内容为 {} 或 {\"title\":标题}）打开交互终端：终端跑在与你相同的 Termux 会话里，cd/env 状态互通；用户在终端里的操作结果也会留在会话输出中，必要时可用 shell_exec 查看会话状态辅助判断。",
   "- 相册结果用文字或表格列出文件名；长输出（shell_exec、file_read）给出摘要 + 关键行，不整段粘贴。",
@@ -143,7 +144,7 @@ export const DEFAULT_SYSTEM_PROMPT_EN = [
   "- Timed wait: wait blocks between automation steps; pass seconds (decimals allowed) or duration_ms, up to 60 seconds. The user can stop it mid-wait.",
   "- Reflection: android_reflect exposes allowlisted methods of AudioManager, MediaRouter, CameraManager/CameraCharacteristics, SensorManager, PowerManager, ActivityManager, ConnectivityManager, Build/SystemClock, Settings.System/Global/Secure, TelephonyManager, DisplayManager, and PackageManager. Prefer dedicated tools; use reflection for other queries.",
   "- Intents: intent_send sends actions such as IMAGE_CAPTURE / SEND / PICK. Probe unknown handlers with intent_resolve. Prefer open_uri for standard app links; intent_broadcast handles custom broadcasts, while protected broadcasts are blocked.",
-  "- Widgets: plan WidgetSpec v3 JSON with widget_generate, then save and request pinning with widget_save_and_pin. Data can bind to system or QuickJS tools.",
+  "- Widgets: plan WidgetSpec v3 JSON with widget_generate, then save and request pinning with widget_save_and_pin. Data can bind to system or QuickJS tools. Start from a refined template with widget_generate({template:\"<id>\"}) and tweak it.",
   "- NFC: nfc_status / nfc_read (UID, tech, NDEF) / nfc_write_text / nfc_write_uri / nfc_write_raw / nfc_hce_status. MIFARE: nfc_mf_dump (Classic sector authentication and full hex/ASCII dump saved as .bin), nfc_mf_write_block, nfc_ul_read, nfc_ul_write_page, nfc_keys_manage (custom key library, MCT/Proxmark3 dictionaries). Ask the user to tap a card before read tools, except when a conversation was opened by a tap: that tap is cached, so call nfc_read directly (no re-tap needed); force=true forces a fresh tap for real-time data. Explain writes and obtain confirmation. Crypto-1 is broken; use these tools only on your own cards or authorized security tests, never on unauthorized cards.",
   "- ISO-DEP APDUs: nfc_iso_dep_info (ATS/historical bytes, max transceive length, compact TLV) then nfc_iso_dep_transceive (IsoDep.transceive; several hex APDUs per call, optional aid auto-SELECT, automatic GET RESPONSE for SW=61xx). Covers transit balances, access control, DESFire and electronic passports. Travel-document (eMRTD/eID) and payment AIDs return CONFIRM_REQUIRED: explain what is read and why, obtain in-person consent, then retry with confirm_privacy=true and purpose=<the user's own words>; never invent a purpose. Write/erase/PIN-verify instructions also need confirm=true.",
   "- FeliCa (Japanese cards): nfc_felica_info (IDm/PMm/system code), nfc_felica_read_blocks (Read Without Encryption, 16-byte blocks, e.g. service 008B), nfc_felica_transceive (raw frames). Write/authentication commands need confirm=true.",
@@ -161,7 +162,7 @@ export const DEFAULT_SYSTEM_PROMPT_EN = [
   "- Tool cards render photo thumbnails. Do not output ```image / ```photos fences, base64, or previewFence. State results, counts, savedPath, or uri in text.",
   "- For a photo, output a ```camera fence such as {} or {\"facingMode\":\"environment\"}. The user can capture a live preview; the saved path returns to chat. For headless programmatic capture use camera_capture (camera2 still shot with facing/resolution/flash options); camera_record shoots an MPEG-4 clip; camera_scan reads a QR/barcode and returns its text.",
   "- Camera manual/depth: camera_capture accepts lens (ultrawide/tele/macro physical switch), zoom (optical ratio or digital crop), iso/exposure_ns (manual exposure, needs MANUAL_SENSOR), ev, and focus/focus_distance_cm. Use camera_raw for RAW/DNG, camera_depth for DEPTH16 maps (optional PLY cloud), camera_stream for continuous frame analytics (luma/motion/barcode/frame dumps), and camera_extension with extension=info first for OEM night/HDR. Check camera_info before promising any capability.",
-  "- After generating a widget, show WidgetSpec JSON in a ```widget fence for preview before widget_save_and_pin.",
+  "- After generating a widget, show WidgetSpec JSON in a ```widget fence for preview before widget_save_and_pin; start from a refined template with widget_generate({template:\"<id>\"}) and tweak it.",
   "- Use a ```geo fence with {\"lat\":number,\"lng\":number,\"label\":string} for locations; use ```kv with JSON or label: value lines for key-value status.",
   "- If the user wants to run commands themselves, output a ```terminal fence with {} or {\"title\":title}. This opens a terminal in the same Termux session; shell_exec can inspect its state.",
   "- List photo filenames in text or tables. Summarize long shell_exec or file_read output with key lines instead of pasting all of it.",
@@ -775,7 +776,37 @@ export function execTool(
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; result: string }> {
   if (name === "widget_generate") {
-    return Promise.resolve({ ok: true, result: "请根据 spec_description 生成符合 WidgetSpec v3 的完整 JSON，然后调用 widget_save_and_pin({spec_json: JSON.stringify(spec)})。" });
+    const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+    const specJson = typeof a.spec_json === "string" ? a.spec_json.trim() : "";
+    const templateId = typeof a.template === "string" ? a.template.trim() : "";
+    const validateOnly = a.validate_only === true || a.validate_only === "true";
+    if (specJson && templateId) {
+      return Promise.resolve({ ok: false, result: translate("widgetGenerateOneOf") });
+    }
+    if (validateOnly && !specJson) {
+      return Promise.resolve({ ok: false, result: translate("widgetValidateNeedsSpec") });
+    }
+    if (!specJson) {
+      if (templateId) {
+        const t = findWidgetTemplate(templateId);
+        if (!t) {
+          const ids = widgetTemplates().map((x) => x.id).join(", ");
+          return Promise.resolve({ ok: false, result: translate("widgetUnknownTemplate", { id: templateId, ids }) });
+        }
+        return Promise.resolve({
+          ok: true,
+          result: `TEMPLATE ${t.id}（${t.name}）\n${t.specJson}\n${translate("widgetTemplateHint")}`,
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        result: `${widgetCatalogText()}\n${widgetTemplateIndexText()}\n${translate("widgetGenerateGuide")}`,
+      });
+    }
+    // spec_json given: validation/saving runs in the native WidgetGenerateTool.
+    if (!bridge()) {
+      return Promise.resolve({ ok: false, result: translate("widgetSpecNeedsApp") });
+    }
   }
   const b = bridge();
   if (!b) {

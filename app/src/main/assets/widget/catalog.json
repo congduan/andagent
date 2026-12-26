@@ -1,0 +1,375 @@
+{
+  "version": 1,
+  "schemaVersion": 3,
+  "limits": {
+    "maxNodes": 40,
+    "maxDepth": 6,
+    "maxSources": 8,
+    "maxSourceFields": 32,
+    "maxTextChars": 400,
+    "maxValueChars": 400,
+    "maxJsonBytes": 65536,
+    "maxScriptChars": 16384,
+    "maxClickChars": 2048,
+    "padding": [0, 32],
+    "nodePadding": [0, 24],
+    "textSize": [10, 48],
+    "maxLines": [1, 6],
+    "spacing": [0, 64],
+    "progress": [0, 100],
+    "nodeHeight": [0, 120],
+    "nameChars": [1, 60]
+  },
+  "enums": {
+    "nodeType": ["COLUMN", "ROW", "TEXT", "SPACER", "PROGRESS", "IMAGE", "GAUGE", "CHART"],
+    "binding": ["LITERAL", "DATE", "BATTERY", "COUNTDOWN", "DATA"],
+    "sourceType": ["STATIC", "HTTP", "SCRIPT", "SYSTEM"],
+    "system": ["BATTERY", "CLOCK", "NETWORK", "LOCALE", "STORAGE", "DEVICE_INFO", "BATTERY_DETAIL", "STEPS_TODAY"],
+    "visibleOp": ["eq", "ne", "lt", "le", "gt", "ge", "empty", "notEmpty"],
+    "require": ["network", "charging", "batteryNotLow"],
+    "blockedClickSchemes": ["file", "content", "javascript", "data", "blob", "intent", "android.resource", "jar"]
+  },
+  "root": {
+    "allowed": ["COLUMN", "ROW"],
+    "note": {
+      "zh": "根节点只能是 COLUMN 或 ROW，不能声明 visibleIf，也不能绑定数据",
+      "en": "Root must be COLUMN or ROW; it cannot declare visibleIf or bind data"
+    }
+  },
+  "spec": {
+    "schema": {
+      "type": "object",
+      "required": ["schemaVersion", "name", "background", "root"],
+      "properties": {
+        "schemaVersion": {
+          "const": 3,
+          "default": 3,
+          "note": {"zh": "配置版本，固定为 3", "en": "Spec version, fixed at 3"}
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "note": {"zh": "组件名称，1–60 字", "en": "Widget name, 1–60 chars"}
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "default": "#17212C",
+          "note": {"zh": "背景色，#RRGGBB 或 #AARRGGBB", "en": "Background color, #RRGGBB or #AARRGGBB"}
+        },
+        "padding": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32,
+          "default": 16,
+          "note": {"zh": "组件边距 0–32，默认 16", "en": "Widget padding 0–32, default 16"}
+        },
+        "root": {
+          "type": "object",
+          "note": {"zh": "根节点，仅支持 COLUMN 或 ROW", "en": "Root node, COLUMN or ROW only"}
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "sources": {"type": "object", "minProperties": 1, "maxProperties": 8, "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,31}$"}}
+          },
+          "note": {"zh": "可选；data.sources 含 1–8 个数据源", "en": "Optional; data.sources holds 1–8 sources"}
+        }
+      }
+    },
+    "note": {
+      "zh": "顶层 WidgetSpec 结构：schemaVersion 固定 3、name 1–60 字、background #RRGGBB/#AARRGGBB、padding 0–32 默认 16、root 为 COLUMN|ROW、data 可选",
+      "en": "Top-level WidgetSpec: schemaVersion fixed at 3, name 1–60 chars, background #RRGGBB/#AARRGGBB, padding 0–32 default 16, root COLUMN|ROW, optional data"
+    }
+  },
+  "nodes": {
+    "COLUMN": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "COLUMN"},
+          "binding": {"const": "LITERAL", "default": "LITERAL"},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "visibleIf": {"$ref": "#/visibleIf/schema"},
+          "children": {"type": "array", "items": {"type": "object"}}
+        }
+      },
+      "bindings": ["LITERAL"],
+      "note": {"zh": "纵向布局容器，子节点从上到下排列", "en": "Vertical layout container; children stack top to bottom"}
+    },
+    "ROW": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "ROW"},
+          "binding": {"const": "LITERAL", "default": "LITERAL"},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "visibleIf": {"$ref": "#/visibleIf/schema"},
+          "children": {"type": "array", "items": {"type": "object"}}
+        }
+      },
+      "bindings": ["LITERAL"],
+      "note": {"zh": "横向布局容器，非 SPACER 子节点平分宽度", "en": "Horizontal layout container; non-SPACER children share width equally"}
+    },
+    "TEXT": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "TEXT"},
+          "text": {"type": "string", "maxLength": 400, "default": ""},
+          "textSize": {"type": "integer", "minimum": 10, "maximum": 48, "default": 18},
+          "maxLines": {"type": "integer", "minimum": 1, "maximum": 6, "default": 3},
+          "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", "default": "#FFFFFF"},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "binding": {"enum": ["LITERAL", "DATE", "BATTERY", "COUNTDOWN", "DATA"], "default": "LITERAL"},
+          "targetDate": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+          "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+          "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "fallback": {"type": "string", "maxLength": 400},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "height": {"const": 0, "default": 0},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["LITERAL", "DATE", "BATTERY", "COUNTDOWN", "DATA"],
+      "note": {"zh": "文本节点；text 是前缀，绑定值追加在后", "en": "Text node; text is a prefix with the bound value appended"}
+    },
+    "SPACER": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "SPACER"},
+          "size": {"type": "integer", "minimum": 0, "maximum": 64, "default": 8},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "binding": {"const": "LITERAL", "default": "LITERAL"},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "height": {"const": 0, "default": 0},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["LITERAL"],
+      "note": {"zh": "间距占位节点，size 为 dp", "en": "Spacer node; size is in dp"}
+    },
+    "PROGRESS": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "PROGRESS"},
+          "value": {"type": "integer", "minimum": 0, "maximum": 100, "default": 50},
+          "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", "default": "#FFFFFF"},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "binding": {"enum": ["LITERAL", "BATTERY", "DATA"], "default": "LITERAL"},
+          "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+          "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "fallback": {"type": "string", "maxLength": 400},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "height": {"const": 0, "default": 0},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["LITERAL", "BATTERY", "DATA"],
+      "note": {"zh": "进度条，0–100；仅支持数值、电量或数据源", "en": "Progress bar 0–100; supports literal, battery, or data source only"}
+    },
+    "IMAGE": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "IMAGE"},
+          "binding": {"enum": ["LITERAL", "DATA"], "default": "LITERAL"},
+          "image": {"type": "string", "maxLength": 2048, "pattern": "^(content|android\\.resource)://\\S+$"},
+          "height": {"type": "integer", "default": 64, "description": "16..120, or 0 for default 64", "anyOf": [{"const": 0}, {"type": "integer", "minimum": 16, "maximum": 120}]},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "text": {"type": "string", "maxLength": 400, "default": ""},
+          "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", "default": "#FFFFFF"},
+          "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+          "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "fallback": {"type": "string", "maxLength": 400},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["LITERAL", "DATA"],
+      "note": {"zh": "图片节点；URI 仅支持 content:// 或 android.resource://，不接受 https/file；DATA 绑定不能声明 image；height 16–120，0 表示默认 64", "en": "Image node; URI must be content:// or android.resource://, never https/file; DATA binding cannot declare image; height 16–120, 0 means default 64"}
+    },
+    "GAUGE": {
+      "schema": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"const": "GAUGE"},
+          "value": {"type": "integer", "minimum": 0, "maximum": 100, "default": 50},
+          "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", "default": "#FFFFFF"},
+          "height": {"type": "integer", "default": 48, "description": "24..64, or 0 for default 48", "anyOf": [{"const": 0}, {"type": "integer", "minimum": 24, "maximum": 64}]},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "binding": {"enum": ["LITERAL", "BATTERY", "DATA"], "default": "LITERAL"},
+          "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+          "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "fallback": {"type": "string", "maxLength": 400},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["LITERAL", "BATTERY", "DATA"],
+      "note": {"zh": "环形仪表，value 0–100 或绑定 BATTERY/DATA；color 为弧色；height 24–64，0 表示默认 48", "en": "Circular gauge, value 0–100 or binding BATTERY/DATA; color is the arc color; height 24–64, 0 means default 48"}
+    },
+    "CHART": {
+      "schema": {
+        "type": "object",
+        "required": ["type", "binding", "source", "field"],
+        "properties": {
+          "type": {"const": "CHART"},
+          "binding": {"const": "DATA", "default": "DATA"},
+          "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+          "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+          "fallback": {"type": "string", "maxLength": 400},
+          "color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$", "default": "#FFFFFF"},
+          "height": {"type": "integer", "default": 32, "description": "16..64, or 0 for default 32", "anyOf": [{"const": 0}, {"type": "integer", "minimum": 16, "maximum": 64}]},
+          "padding": {"type": "integer", "minimum": 0, "maximum": 24, "default": 0},
+          "click": {"type": "string", "maxLength": 2048, "pattern": "^[A-Za-z][A-Za-z0-9+.\\-]{0,31}:\\S+$"},
+          "visibleIf": {"$ref": "#/visibleIf/schema"}
+        }
+      },
+      "bindings": ["DATA"],
+      "note": {"zh": "折线图，必须 binding=DATA；字段值为逗号或空白分隔的数字，最多取最后 60 点；height 16–64，0 表示默认 32", "en": "Line chart, must use binding=DATA; field values are comma- or whitespace-separated numbers, using at most the last 60 points; height 16–64, 0 means default 32"}
+    }
+  },
+  "bindings": {
+    "LITERAL": {
+      "note": {"zh": "直接使用 text/image/value 等字面值", "en": "Uses literal text/image/value fields"}
+    },
+    "DATE": {
+      "note": {"zh": "text 作为前缀，后接本地日期与星期", "en": "text is a prefix followed by local date and weekday"}
+    },
+    "BATTERY": {
+      "note": {"zh": "text 作为前缀，后接设备电量百分比", "en": "text is a prefix followed by device battery percent"}
+    },
+    "COUNTDOWN": {
+      "requires": ["targetDate"],
+      "note": {"zh": "text 作为前缀，后接距 targetDate 的天数；targetDate 格式 YYYY-MM-DD", "en": "text is a prefix followed by days until targetDate; targetDate format YYYY-MM-DD"}
+    },
+    "DATA": {
+      "requires": ["source", "field"],
+      "note": {"zh": "从 data.sources 的 source.field 取值，缺省显示 fallback", "en": "Reads source.field from data.sources, falling back to fallback"}
+    }
+  },
+  "sources": {
+    "STATIC": {
+      "schema": {
+        "type": "object",
+        "required": ["type", "value"],
+        "properties": {
+          "type": {"const": "STATIC"},
+          "value": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "minProperties": 1, "maxProperties": 32},
+          "sample": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32},
+          "fallback": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32},
+          "ttlSeconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 900},
+          "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 2000},
+          "require": {"type": "array", "items": {"enum": ["network", "charging", "batteryNotLow"]}}
+        }
+      },
+      "note": {"zh": "固定字段值；value 必填且不能声明 dependsOn", "en": "Fixed fields; value is required and dependsOn is not allowed"}
+    },
+    "HTTP": {
+      "schema": {
+        "type": "object",
+        "required": ["type", "url"],
+        "properties": {
+          "type": {"const": "HTTP"},
+          "url": {"type": "string", "pattern": "^https://\\S+$", "maxLength": 2048},
+          "method": {"enum": ["GET", "POST"], "default": "GET"},
+          "headers": {"type": "object", "maxProperties": 8, "propertyNames": {"pattern": "^[A-Za-z0-9-]{1,64}$"}, "additionalProperties": {"type": "string", "maxLength": 512}},
+          "pick": {"type": "string", "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+){0,7}$"},
+          "ttlSeconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 900},
+          "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 2000},
+          "require": {"type": "array", "items": {"enum": ["network", "charging", "batteryNotLow"]}},
+          "dependsOn": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}},
+          "sample": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32},
+          "fallback": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32}
+        }
+      },
+      "note": {"zh": "仅 https，GET/POST；pick 为可选点分 JSON 路径；支持 headers；响应须为 JSON 对象；可用 sample/fallback；pick 后的对象所有字段必须是非 null 标量（嵌套对象/数组/null 会使该源失败）", "en": "HTTPS only, GET/POST; pick is an optional dotted JSON path; headers supported; response must be a JSON object; sample/fallback allowed; after pick, every field must be a non-null scalar (nested objects/arrays/null fail the whole source)"}
+    },
+    "SCRIPT": {
+      "schema": {
+        "type": "object",
+        "required": ["type", "script"],
+        "properties": {
+          "type": {"const": "SCRIPT"},
+          "script": {"type": "string", "minLength": 1, "maxLength": 16384},
+          "ttlSeconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 900},
+          "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 2000},
+          "require": {"type": "array", "items": {"enum": ["network", "charging", "batteryNotLow"]}},
+          "dependsOn": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}},
+          "sample": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32},
+          "fallback": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32}
+        }
+      },
+      "note": {"zh": "定义 refresh(ctx) 同步返回扁平对象；ctx={now(UTC ISO 时间), battery(0–100 或 null), sources(已刷新源 name→field→string), cache(上次缓存)}；andagent.tool(name, argsJson) 返回字符串，须检查 ERROR: 前缀；必须 try/catch，失败 return {} 或明确的扁平失败态对象；timeoutMs 默认 2000，范围 100–5000", "en": "Define refresh(ctx) returning a flat object synchronously; ctx={now (UTC ISO time), battery (0–100 or null), sources (refreshed sources name→field→string), cache (previous cache)}; andagent.tool(name, argsJson) returns a string and must be checked for the ERROR: prefix; always try/catch and return {} (or an explicit flat failure-state object) on failure; timeoutMs default 2000, range 100–5000"}
+    },
+    "SYSTEM": {
+      "schema": {
+        "type": "object",
+        "required": ["type", "system"],
+        "properties": {
+          "type": {"const": "SYSTEM"},
+          "system": {"enum": ["BATTERY", "CLOCK", "NETWORK", "LOCALE", "STORAGE", "DEVICE_INFO", "BATTERY_DETAIL", "STEPS_TODAY"]},
+          "ttlSeconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 900},
+          "timeoutMs": {"type": "integer", "minimum": 100, "maximum": 5000, "default": 2000},
+          "require": {"type": "array", "items": {"enum": ["network", "charging", "batteryNotLow"]}},
+          "sample": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32},
+          "fallback": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"}, "additionalProperties": {"type": "string", "maxLength": 400}, "maxProperties": 32}
+        }
+      },
+      "note": {"zh": "主机提供的设备事实；STEPS_TODAY 需要 Health Connect 步数授权，其余 SYSTEM 免权限；BATTERY.percent、BATTERY_DETAIL.currentMa 可能缺失（用 fallback）；system 必填且不能声明 dependsOn", "en": "Host-provided device facts; STEPS_TODAY requires Health Connect steps permission, all other SYSTEM providers are permission-free; BATTERY.percent and BATTERY_DETAIL.currentMa may be missing (use fallback); system is required and dependsOn is not allowed"}
+    }
+  },
+  "visibleIf": {
+    "schema": {
+      "type": "object",
+      "required": ["source", "field"],
+      "properties": {
+        "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"},
+        "field": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+        "op": {"enum": ["eq", "ne", "lt", "le", "gt", "ge", "empty", "notEmpty"], "default": "eq"},
+        "value": {"type": "string", "maxLength": 400, "default": ""}
+      }
+    },
+    "note": {"zh": "节点条件显示；source 必须已在 data.sources 中定义，根节点不可使用", "en": "Conditional node visibility; source must already exist in data.sources; not allowed on root"}
+  },
+  "deviceFacts": {
+    "BATTERY": ["percent", "charging", "status"],
+    "CLOCK": ["now", "date", "time", "weekday", "timezone", "epochSeconds"],
+    "NETWORK": ["connected", "type", "metered"],
+    "LOCALE": ["language", "region", "timezone", "hour24"],
+    "STORAGE": ["freeGb", "totalGb", "usedPercent"],
+    "DEVICE_INFO": ["text"],
+    "BATTERY_DETAIL": ["percent", "status", "charging", "plugged", "health", "temperatureC", "voltageV", "technology", "currentMa"],
+    "STEPS_TODAY": ["date", "steps", "timezone", "note"]
+  },
+  "rules": [
+    {"zh": "根节点须为 COLUMN/ROW，不能有 visibleIf，也不能绑定数据", "en": "Root must be COLUMN or ROW, with no visibleIf and no data binding"},
+    {"zh": "只有 COLUMN/ROW 能包含 children；布局节点与 SPACER 的 binding 必须为 LITERAL", "en": "Only COLUMN/ROW may contain children; layout nodes and SPACER must use binding LITERAL"},
+    {"zh": "visibleIf 只能用于非根节点，op 仅支持 eq/ne/lt/le/gt/ge/empty/notEmpty，source 必须已在 data.sources 中定义", "en": "visibleIf is allowed only on non-root nodes; op must be eq/ne/lt/le/gt/ge/empty/notEmpty; source must already exist in data.sources"},
+    {"zh": "DATA 绑定需要 source 与 field，source 必须在 data.sources 中定义，仅 TEXT/PROGRESS/GAUGE/CHART/IMAGE 可绑定，fallback 最长 400 字", "en": "DATA binding requires source and field defined in data.sources; only TEXT/PROGRESS/GAUGE/CHART/IMAGE may bind; fallback max 400 chars"},
+    {"zh": "COUNTDOWN 绑定需要 targetDate，格式 YYYY-MM-DD", "en": "COUNTDOWN binding requires targetDate in YYYY-MM-DD format"},
+    {"zh": "height 仅 IMAGE/GAUGE/CHART 可设置：IMAGE 16–120、GAUGE 24–64、CHART 16–64（0 表示该类型默认高度），其它类型必须为 0", "en": "height is only allowed on IMAGE/GAUGE/CHART: IMAGE 16–120, GAUGE 24–64, CHART 16–64 (0 means the type default); other types must be 0"},
+    {"zh": "IMAGE 的 URI 仅支持 content:// 或 android.resource://，拒绝 https/file 等；DATA 图片不能声明 image", "en": "IMAGE URI must use content:// or android.resource://; https/file are rejected; DATA images cannot declare image"},
+    {"zh": "CHART 必须 binding=DATA；PROGRESS 与 GAUGE 仅支持 LITERAL/BATTERY/DATA", "en": "CHART must use binding DATA; PROGRESS and GAUGE support LITERAL/BATTERY/DATA only"},
+    {"zh": "SCRIPT 须 1–16384 字符，定义 refresh(ctx) 返回扁平对象；必须 try/catch 并检查 andagent.tool 返回值是否以 ERROR: 开头，失败时 return {}（或语义明确的扁平失败态对象），不得抛异常或返回非对象", "en": "SCRIPT must be 1–16384 chars defining refresh(ctx) that returns a flat object; use try/catch, check andagent.tool results for the ERROR: prefix, and return {} (or an explicit flat failure-state object) on failure — never throw or return a non-object"},
+    {"zh": "限制：最多 40 节点、深度 6、8 个数据源、每源 32 字段，文字/值 400 字，JSON 64KB，名称 1–60 字", "en": "Limits: max 40 nodes, depth 6, 8 sources, 32 fields per source, 400 chars text/value, 64KB JSON, name 1–60 chars"},
+    {"zh": "STATIC 需要非空 value 且不能 dependsOn；HTTP 仅 https GET/POST 且 pick 为合法路径；SYSTEM 需要合法 system 且不能 dependsOn", "en": "STATIC needs non-empty value and no dependsOn; HTTP is https GET/POST with a valid pick path; SYSTEM needs a valid system and no dependsOn"},
+    {"zh": "BATTERY.percent 与 BATTERY_DETAIL.currentMa 可能缺失，绑定字段应提供 fallback；STEPS_TODAY 需要 Health Connect 步数授权", "en": "BATTERY.percent and BATTERY_DETAIL.currentMa may be missing — provide fallback; STEPS_TODAY requires Health Connect steps permission"},
+    {"zh": "click 须为 scheme:// 形式且不能使用 file/content/javascript/data/blob/intent/android.resource/jar 等被禁止的 scheme", "en": "click must be scheme:// and must not use blocked schemes file/content/javascript/data/blob/intent/android.resource/jar"},
+    {"zh": "HTTP headers 最多 8 个：名称匹配 [A-Za-z0-9-]{1,64}，值最长 512 字符且不得包含换行或回车", "en": "HTTP headers: at most 8, names match [A-Za-z0-9-]{1,64}, values max 512 chars and must not contain CR/LF"},
+    {"zh": "dependsOn 最多 8 项、不得重复、只能引用 data.sources 中已定义且非自身的源，且依赖不能成环", "en": "dependsOn: at most 8 unique entries, each must reference an existing non-self source in data.sources, and the dependency graph must be acyclic"}
+  ]
+}

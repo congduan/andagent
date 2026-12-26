@@ -1,0 +1,537 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "clock",
+      "name": {"zh": "极简时钟", "en": "Minimal Clock"},
+      "summary": {"zh": "大号数字时钟，显示当前时间、日期与本地时区（时间为刷新时快照）", "en": "Large digital clock with current time, date and local timezone (time is a snapshot from the last refresh)"},
+      "category": "time",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "极简时钟",
+        "background": "#101418",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "IMAGE", "binding": "LITERAL", "image": "android.resource://com.dc.andagent/drawable/widget_badge", "height": 24, "padding": 0},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "labels", "field": "title", "fallback": "时间", "textSize": 12, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "TEXT", "binding": "DATA", "source": "loc", "field": "region", "fallback": "CN", "textSize": 12, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            },
+            {"type": "TEXT", "binding": "DATA", "source": "sys", "field": "time", "fallback": "--:--", "textSize": 44, "color": "#FFFFFF", "maxLines": 1},
+            {"type": "TEXT", "binding": "DATE", "text": "📅 ", "textSize": 16, "color": "#9FB3C8", "maxLines": 1},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "sys", "field": "timezone", "fallback": "本地时间", "textSize": 12, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "sys", "field": "weekday", "fallback": "—", "textSize": 12, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "sys": {
+              "type": "SYSTEM",
+              "system": "CLOCK",
+              "sample": {"now": "2026-12-26T09:30:00+08:00", "date": "2026-12-26", "time": "09:30", "weekday": "周六", "timezone": "Asia/Shanghai", "epochSeconds": "1798248600"},
+              "fallback": {"time": "--:--", "timezone": "本地时间", "weekday": "—"}
+            },
+            "loc": {
+              "type": "SYSTEM",
+              "system": "LOCALE",
+              "sample": {"language": "zh", "region": "CN", "timezone": "Asia/Shanghai", "hour24": "true"},
+              "fallback": {"language": "zh", "region": "CN", "timezone": "Asia/Shanghai", "hour24": "true"}
+            },
+            "labels": {
+              "type": "STATIC",
+              "value": {"title": "时间", "hint": "本地时间"},
+              "sample": {"title": "时间", "hint": "本地时间"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "battery",
+      "name": {"zh": "电量", "en": "Battery"},
+      "summary": {"zh": "电量百分比、环形仪表、进度条与充电状态提示", "en": "Battery percent, ring gauge, progress bar and charging hint"},
+      "category": "device",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "电量",
+        "background": "#141C24",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "GAUGE", "binding": "BATTERY", "value": 50, "color": "#4ADE80", "height": 48},
+                {"type": "SPACER", "size": 12},
+                {"type": "TEXT", "binding": "BATTERY", "text": "电量 ", "textSize": 28, "color": "#FFFFFF", "maxLines": 1}
+              ]
+            },
+            {"type": "PROGRESS", "binding": "BATTERY", "value": 50, "color": "#4ADE80"},
+            {"type": "TEXT", "text": "⚡ 充电中", "textSize": 14, "color": "#4ADE80", "maxLines": 1, "visibleIf": {"source": "sys", "field": "charging", "op": "eq", "value": "true"}},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "电池概览", "textSize": 12, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "detail", "field": "temperatureC", "text": "温度 ", "fallback": "—", "textSize": 12, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "sys": {
+              "type": "SYSTEM",
+              "system": "BATTERY",
+              "sample": {"percent": "72", "charging": "false", "status": "discharging"},
+              "fallback": {"percent": "0", "charging": "false", "status": "unknown"}
+            },
+            "detail": {
+              "type": "SYSTEM",
+              "system": "BATTERY_DETAIL",
+              "sample": {"percent": "72", "status": "discharging", "charging": "false", "plugged": "unplugged", "health": "good", "temperatureC": "31.2", "voltageV": "3.92", "technology": "Li-ion"},
+              "fallback": {"temperatureC": "—", "percent": "0", "status": "unknown"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"label": "电池概览", "unit": "%"},
+              "sample": {"label": "电池概览", "unit": "%"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "weather",
+      "name": {"zh": "天气", "en": "Weather"},
+      "summary": {"zh": "当前气温、体感、湿度、风速与空气质量；示例坐标北京，可改 latitude/longitude 或换 URL", "en": "Current temperature, feels-like, humidity, wind and air quality; sample coordinates Beijing — edit latitude/longitude or replace the URL"},
+      "category": "weather",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "天气",
+        "background": "#101820",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "city", "fallback": "北京", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "text": "天气", "textSize": 12, "color": "#64748B", "maxLines": 1}
+              ]
+            },
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "wx", "field": "temperature_2m", "fallback": "—", "textSize": 40, "color": "#FFFFFF", "maxLines": 1},
+                {"type": "TEXT", "text": "°C", "textSize": 20, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            },
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "wx", "field": "apparent_temperature", "text": "体感 ", "fallback": "—", "textSize": 13, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "wx", "field": "relative_humidity_2m", "text": "湿度 ", "fallback": "—", "textSize": 13, "color": "#7DD3FC", "maxLines": 1}
+              ]
+            },
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "wx", "field": "wind_speed_10m", "text": "风速 ", "fallback": "—", "textSize": 13, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "air", "field": "pm2_5", "text": "PM2.5 ", "fallback": "—", "textSize": 13, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "wx": {
+              "type": "HTTP",
+              "url": "https://api.open-meteo.com/v1/forecast?latitude=39.90&longitude=116.41&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m",
+              "method": "GET",
+              "pick": "current",
+              "sample": {"temperature_2m": "21.5", "relative_humidity_2m": "48", "apparent_temperature": "20.8", "wind_speed_10m": "9.4"},
+              "fallback": {"temperature_2m": "—", "relative_humidity_2m": "—", "apparent_temperature": "—", "wind_speed_10m": "—"}
+            },
+            "air": {
+              "type": "HTTP",
+              "url": "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=39.90&longitude=116.41&current=pm2_5,us_aqi",
+              "method": "GET",
+              "pick": "current",
+              "sample": {"pm2_5": "18.2", "us_aqi": "62"},
+              "fallback": {"pm2_5": "—", "us_aqi": "—"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"city": "北京", "tempUnit": "°C"},
+              "sample": {"city": "北京", "tempUnit": "°C"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "agenda",
+      "name": {"zh": "今日日程", "en": "Today's Agenda"},
+      "summary": {"zh": "通过日历工具读取今日第一条日程的标题与开始时间", "en": "Reads today's first calendar event title and start time via the calendar tool"},
+      "category": "productivity",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "今日日程",
+        "background": "#17212C",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "今日日程", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "cal", "field": "count", "text": "共 ", "fallback": "0", "textSize": 12, "color": "#64748B", "maxLines": 1}
+              ]
+            },
+            {"type": "TEXT", "binding": "DATA", "source": "cal", "field": "time", "fallback": "--:--", "textSize": 32, "color": "#FFFFFF", "maxLines": 1},
+            {"type": "TEXT", "binding": "DATA", "source": "cal", "field": "title", "fallback": "今日暂无日程", "textSize": 18, "color": "#E6F0FA", "maxLines": 2}
+          ]
+        },
+        "data": {
+          "sources": {
+            "clk": {
+              "type": "SYSTEM",
+              "system": "CLOCK",
+              "sample": {"now": "2026-12-26T01:00:00+08:00", "date": "2026-12-26", "time": "01:00", "weekday": "周六", "timezone": "Asia/Shanghai", "epochSeconds": "1798218000"},
+              "fallback": {"date": "—", "time": "--:--", "timezone": "本地时间", "weekday": "—"}
+            },
+            "cal": {
+              "type": "SCRIPT",
+              "dependsOn": ["clk"],
+              "script": "function refresh(ctx) { try { var fail = { title: '日程不可用', time: '--:--', count: '—' }; var day = ''; var clk = ctx && ctx.sources && ctx.sources.clk; if (clk && typeof clk.date === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(clk.date)) day = clk.date; if (!day) { var d = new Date(); var p = function (n) { return (n < 10 ? '0' : '') + n; }; day = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); } var raw = andagent.tool('calendar_events', JSON.stringify({ start: day + ' 00:00', end: day + ' 23:59' })); if (!raw || typeof raw !== 'string' || raw.indexOf('ERROR:') === 0) return fail; var data = JSON.parse(raw); var events = data && data.events; if (!Array.isArray(events)) return fail; var valid = events.filter(function (e) { return e && typeof e === 'object' && !Array.isArray(e); }); if (events.length > 0 && valid.length === 0) return fail; if (valid.length === 0) return { title: '今日暂无日程', time: '--:--', count: '0' }; var first = valid[0]; var title = typeof first.title === 'string' && first.title.length > 0 ? first.title : '未命名'; var begin = typeof first.begin === 'string' ? first.begin : ''; var time = begin.indexOf(' ') >= 0 ? begin.substring(begin.indexOf(' ') + 1) : begin; return { title: title, time: time || '--:--', count: String(valid.length) }; } catch (e) { return { title: '日程不可用', time: '--:--', count: '—' }; } }",
+              "sample": {"title": "晨会", "time": "09:30", "count": "3"},
+              "fallback": {"title": "今日暂无日程", "time": "--:--", "count": "0"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"label": "今日日程", "empty": "今日暂无日程"},
+              "sample": {"label": "今日日程", "empty": "今日暂无日程"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "sysmon",
+      "name": {"zh": "系统监控", "en": "System Monitor"},
+      "summary": {"zh": "电量仪表、电池温度、充电状态与存储占用一屏总览", "en": "Battery gauge, battery temperature, charging state and storage usage at a glance"},
+      "category": "system",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "系统监控",
+        "background": "#0F1720",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "GAUGE", "binding": "BATTERY", "value": 50, "color": "#A78BFA", "height": 52},
+                {"type": "SPACER", "size": 12},
+                {"type": "TEXT", "binding": "BATTERY", "text": "电量 ", "textSize": 28, "color": "#FFFFFF", "maxLines": 1}
+              ]
+            },
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "batt", "field": "temperatureC", "text": "温度 ", "fallback": "—", "textSize": 13, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "battery", "field": "status", "fallback": "—", "textSize": 13, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            },
+            {"type": "TEXT", "text": "⚡ 充电中", "textSize": 13, "color": "#A78BFA", "maxLines": 1, "visibleIf": {"source": "batt", "field": "charging", "op": "eq", "value": "true"}},
+            {"type": "TEXT", "text": "存储", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+            {"type": "PROGRESS", "binding": "DATA", "source": "st", "field": "usedPercent", "value": 0, "color": "#2DD4BF"},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "st", "field": "freeGb", "text": "剩余 ", "fallback": "—", "textSize": 16, "color": "#FFFFFF", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "st", "field": "totalGb", "text": "总计 ", "fallback": "—", "textSize": 16, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "battery": {
+              "type": "SYSTEM",
+              "system": "BATTERY",
+              "sample": {"percent": "72", "charging": "false", "status": "discharging"},
+              "fallback": {"percent": "0", "charging": "false", "status": "unknown"}
+            },
+            "st": {
+              "type": "SYSTEM",
+              "system": "STORAGE",
+              "sample": {"freeGb": "42.5", "totalGb": "128.0", "usedPercent": "67"},
+              "fallback": {"freeGb": "—", "totalGb": "—", "usedPercent": "0"}
+            },
+            "batt": {
+              "type": "SYSTEM",
+              "system": "BATTERY_DETAIL",
+              "sample": {"percent": "72", "status": "discharging", "charging": "false", "plugged": "unplugged", "health": "good", "temperatureC": "31.2", "voltageV": "3.92", "technology": "Li-ion"},
+              "fallback": {"temperatureC": "—", "charging": "false", "status": "unknown"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "countdown",
+      "name": {"zh": "倒计时", "en": "Countdown"},
+      "summary": {"zh": "距 2027-01-01 元旦的倒计时；改 targetDate 即换目标日", "en": "Days until New Year 2027-01-01; edit targetDate to change the target day"},
+      "category": "time",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "倒计时",
+        "background": "#1A1F2B",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "title", "fallback": "元旦", "textSize": 16, "color": "#9FB3C8", "maxLines": 1},
+            {"type": "TEXT", "binding": "COUNTDOWN", "targetDate": "2027-01-01", "text": "元旦", "textSize": 36, "color": "#FFFFFF", "maxLines": 1},
+            {"type": "TEXT", "binding": "DATE", "text": "📅 ", "textSize": 16, "color": "#9FB3C8", "maxLines": 1},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "hint", "fallback": "目标日 2027-01-01", "textSize": 12, "color": "#64748B", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "clk", "field": "timezone", "fallback": "本地时间", "textSize": 12, "color": "#64748B", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "cfg": {
+              "type": "STATIC",
+              "value": {"title": "元旦", "hint": "目标日 2027-01-01"},
+              "sample": {"title": "元旦", "hint": "目标日 2027-01-01"}
+            },
+            "clk": {
+              "type": "SYSTEM",
+              "system": "CLOCK",
+              "sample": {"now": "2026-12-26T09:30:00+08:00", "date": "2026-12-26", "time": "09:30", "weekday": "周六", "timezone": "Asia/Shanghai", "epochSeconds": "1798248600"},
+              "fallback": {"timezone": "本地时间", "date": "—", "time": "--:--"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "steps",
+      "name": {"zh": "今日步数", "en": "Today's Steps"},
+      "summary": {"zh": "今日步数、8000 步目标完成度与近 7 日趋势", "en": "Today's steps, progress toward the 8000-step goal and a 7-day trend"},
+      "category": "health",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "今日步数",
+        "background": "#141C24",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "今日步数", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+            {"type": "TEXT", "binding": "DATA", "source": "steps", "field": "steps", "fallback": "—", "textSize": 36, "color": "#F59E0B", "maxLines": 1},
+            {"type": "PROGRESS", "binding": "DATA", "source": "steps", "field": "pct", "value": 0, "color": "#F59E0B"},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "goal", "text": "目标 ", "fallback": "8000", "textSize": 12, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "steps", "field": "pct", "text": "完成 ", "fallback": "0", "textSize": 12, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            },
+            {"type": "CHART", "binding": "DATA", "source": "hist", "field": "series", "color": "#F59E0B", "height": 32, "fallback": "0"}
+          ]
+        },
+        "data": {
+          "sources": {
+            "steps": {
+              "type": "SCRIPT",
+              "script": "function refresh(ctx) { function toNum(v) { if (typeof v === 'number') return isFinite(v) && v >= 0 ? Math.round(v) : null; if (typeof v === 'string') { var s = v.trim(); if (!/^\\d+(\\.\\d+)?$/.test(s)) return null; var n = Number(s); return isFinite(n) && n >= 0 ? Math.round(n) : null; } return null; } try { var raw = andagent.tool('steps_today', '{}'); if (!raw || typeof raw !== 'string' || raw.indexOf('ERROR:') === 0) return {}; var data = JSON.parse(raw); if (!data || typeof data !== 'object') return {}; var steps = toNum(data && data.steps); if (steps === null) return {}; var pct = Math.round(steps * 100 / 8000); if (pct < 0) pct = 0; if (pct > 100) pct = 100; return { steps: String(steps), pct: String(pct) }; } catch (e) { return {}; } }",
+              "sample": {"steps": "5230", "pct": "65"},
+              "fallback": {"steps": "—", "pct": "0"}
+            },
+            "hist": {
+              "type": "SCRIPT",
+              "script": "function refresh(ctx) { function toNum(v) { if (typeof v === 'number') return isFinite(v) && v >= 0 ? Math.round(v) : null; if (typeof v === 'string') { var s = v.trim(); if (!/^\\d+(\\.\\d+)?$/.test(s)) return null; var n = Number(s); return isFinite(n) && n >= 0 ? Math.round(n) : null; } return null; } try { var raw = andagent.tool('steps_history', JSON.stringify({ days: 7 })); if (!raw || typeof raw !== 'string' || raw.indexOf('ERROR:') === 0) return {}; var data = JSON.parse(raw); var daily = data && data.daily; if (!Array.isArray(daily)) return {}; var vals = []; for (var i = 0; i < daily.length; i++) { var item = daily[i]; if (!item || typeof item !== 'object') continue; var n = toNum(item && item.steps); if (n === null) continue; vals.push(String(n)); } if (vals.length > 60) vals = vals.slice(vals.length - 60); if (!vals.length) return {}; return { series: vals.join(','), today: vals[vals.length - 1] }; } catch (e) { return {}; } }",
+              "sample": {"series": "4200,5100,3900,6200,5800,7100,5230", "today": "5230"},
+              "fallback": {"series": "0", "today": "—"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"goal": "8000", "label": "今日步数"},
+              "sample": {"goal": "8000", "label": "今日步数"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "trend",
+      "name": {"zh": "步数趋势", "en": "Steps Trend"},
+      "summary": {"zh": "近 7 日步数折线与 3 日均线，附今日步数与累计", "en": "7-day step line chart with a 3-day average plus today's and total steps"},
+      "category": "health",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "步数趋势",
+        "background": "#101418",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "7日步数趋势", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+            {"type": "CHART", "binding": "DATA", "source": "hist", "field": "series", "color": "#38BDF8", "height": 40, "fallback": "0"},
+            {"type": "CHART", "binding": "DATA", "source": "hist", "field": "avgSeries", "color": "#818CF8", "height": 24, "fallback": "0"},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "hist", "field": "today", "fallback": "—", "textSize": 28, "color": "#38BDF8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "hist", "field": "total", "text": "累计 ", "fallback": "—", "textSize": 12, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "hist": {
+              "type": "SCRIPT",
+              "script": "function refresh(ctx) { function toNum(v) { if (typeof v === 'number') return isFinite(v) && v >= 0 ? Math.round(v) : null; if (typeof v === 'string') { var s = v.trim(); if (!/^\\d+(\\.\\d+)?$/.test(s)) return null; var n = Number(s); return isFinite(n) && n >= 0 ? Math.round(n) : null; } return null; } try { var raw = andagent.tool('steps_history', JSON.stringify({ days: 7 })); if (!raw || typeof raw !== 'string' || raw.indexOf('ERROR:') === 0) return {}; var data = JSON.parse(raw); var daily = data && data.daily; if (!Array.isArray(daily)) return {}; var vals = []; for (var i = 0; i < daily.length; i++) { var item = daily[i]; if (!item || typeof item !== 'object') continue; var n = toNum(item && item.steps); if (n === null) continue; vals.push(n); } if (vals.length > 60) vals = vals.slice(vals.length - 60); if (!vals.length) return {}; var avgs = []; for (var j = 0; j < vals.length; j++) { var sum = 0; var cnt = 0; for (var k = Math.max(0, j - 2); k <= j; k++) { sum += vals[k]; cnt++; } avgs.push(Math.round(sum / cnt)); } var last = String(vals[vals.length - 1]); var total = toNum(data && data.total); var sumAll = 0; for (var m = 0; m < vals.length; m++) sumAll += vals[m]; return { series: vals.join(','), avgSeries: avgs.join(','), today: last, total: total !== null ? String(total) : String(sumAll) }; } catch (e) { return {}; } }",
+              "sample": {"series": "4200,5100,3900,6200,5800,7100,5230", "avgSeries": "4200,4650,4400,5067,5300,6367,6043", "today": "5230", "total": "37530"},
+              "fallback": {"series": "0", "avgSeries": "0", "today": "—", "total": "—"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"label": "7日步数趋势", "totalLabel": "累计"},
+              "sample": {"label": "7日步数趋势", "totalLabel": "累计"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "storage",
+      "name": {"zh": "存储空间", "en": "Storage"},
+      "summary": {"zh": "存储占用进度条与剩余/总容量两列读数", "en": "Storage usage bar with free and total capacity readings"},
+      "category": "device",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "存储空间",
+        "background": "#17212C",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "存储空间", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "st", "field": "usedPercent", "text": "已用 ", "fallback": "0", "textSize": 28, "color": "#2DD4BF", "maxLines": 1}
+              ]
+            },
+            {"type": "PROGRESS", "binding": "DATA", "source": "st", "field": "usedPercent", "value": 0, "color": "#2DD4BF"},
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "TEXT", "binding": "DATA", "source": "st", "field": "freeGb", "text": "剩余 ", "fallback": "—", "textSize": 16, "color": "#FFFFFF", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "st", "field": "totalGb", "text": "总计 ", "fallback": "—", "textSize": 16, "color": "#9FB3C8", "maxLines": 1}
+              ]
+            }
+          ]
+        },
+        "data": {
+          "sources": {
+            "st": {
+              "type": "SYSTEM",
+              "system": "STORAGE",
+              "sample": {"freeGb": "42.5", "totalGb": "128.0", "usedPercent": "67"},
+              "fallback": {"freeGb": "—", "totalGb": "—", "usedPercent": "0"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"label": "存储空间", "freeLabel": "剩余", "totalLabel": "总计"},
+              "sample": {"label": "存储空间", "freeLabel": "剩余", "totalLabel": "总计"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "network",
+      "name": {"zh": "网络状态", "en": "Network"},
+      "summary": {"zh": "网络连接状态、连接类型与流量计费/已断开提示", "en": "Connection state, network type and metered/disconnected hints"},
+      "category": "network",
+      "spec": {
+        "schemaVersion": 3,
+        "name": "网络状态",
+        "background": "#101820",
+        "padding": 16,
+        "root": {
+          "type": "COLUMN",
+          "children": [
+            {
+              "type": "ROW",
+              "children": [
+                {"type": "IMAGE", "binding": "LITERAL", "image": "android.resource://com.dc.andagent/drawable/widget_badge", "height": 24, "padding": 0},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "cfg", "field": "label", "fallback": "网络状态", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+                {"type": "SPACER", "size": 8},
+                {"type": "TEXT", "binding": "DATA", "source": "net", "field": "type", "fallback": "—", "textSize": 12, "color": "#38BDF8", "maxLines": 1}
+              ]
+            },
+            {"type": "TEXT", "binding": "DATA", "source": "net", "field": "connected", "text": "连接 ", "fallback": "—", "textSize": 30, "color": "#FFFFFF", "maxLines": 1},
+            {"type": "TEXT", "binding": "DATA", "source": "net", "field": "type", "text": "类型 ", "fallback": "—", "textSize": 14, "color": "#9FB3C8", "maxLines": 1},
+            {"type": "TEXT", "text": "流量计费中", "textSize": 13, "color": "#FBBF24", "maxLines": 1, "visibleIf": {"source": "net", "field": "metered", "op": "eq", "value": "true"}},
+            {"type": "TEXT", "text": "已断开", "textSize": 13, "color": "#F87171", "maxLines": 1, "visibleIf": {"source": "net", "field": "connected", "op": "eq", "value": "false"}}
+          ]
+        },
+        "data": {
+          "sources": {
+            "net": {
+              "type": "SYSTEM",
+              "system": "NETWORK",
+              "sample": {"connected": "true", "type": "wifi", "metered": "false"},
+              "fallback": {"connected": "false", "type": "none", "metered": "false"}
+            },
+            "cfg": {
+              "type": "STATIC",
+              "value": {"label": "网络状态", "wifi": "Wi-Fi"},
+              "sample": {"label": "网络状态", "wifi": "Wi-Fi"}
+            }
+          }
+        }
+      }
+    }
+  ]
+}

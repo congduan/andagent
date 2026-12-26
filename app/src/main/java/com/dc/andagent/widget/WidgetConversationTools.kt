@@ -2,40 +2,76 @@ package com.dc.andagent.widget
 
 import android.content.Context
 import com.dc.andagent.bridge.PermissionBroker
+import com.dc.andagent.i18n.tr
 import com.dc.andagent.tools.Tool
 import com.dc.andagent.tools.schemaOf
 import com.dc.andagent.tools.strArg
 import com.dc.andagent.tools.strParam
 import com.dc.andagent.widget.model.SpecCodec
+import com.dc.andagent.widget.model.WidgetCatalog
 import kotlinx.serialization.json.JsonObject
 
 /**
- * Conversation-side widget tools: the agent generates a WidgetSpec JSON
- * (schema documented in the tool description), saves it to the widget
- * library, and optionally requests pinning to the home screen.
+ * Conversation-side widget tools: the agent reads the structured WidgetSpec v3
+ * catalog or a built-in template, saves the spec to the widget library, and
+ * optionally requests pinning to the home screen.
  */
 class WidgetGenerateTool(private val context: Context) : Tool {
     override val name = "widget_generate"
     override val description =
-        "生成一个 Android 桌面小组件配置（WidgetSpec JSON）。schemaVersion=3，字段：name、background=#RRGGBB、padding=0..32、root（不是 layout，根节点为 COLUMN/ROW）、data（可选，sources 为名称到数据源的对象）。节点类型：COLUMN/ROW/TEXT/SPACER/PROGRESS/GAUGE/CHART/IMAGE；绑定 LITERAL/DATE/BATTERY/COUNTDOWN/DATA。GAUGE 用 value(0-100) + binding LITERAL/BATTERY/DATA，color 为弧色，height 24..64（默认 48）。CHART 必须 binding=DATA，字段值为逗号/空白分隔的数字（最多 60 点，取最后 60），height 16..64（默认 32）。IMAGE 支持 binding LITERAL（用 image 字段给 URI）或 DATA（字段值为 URI），URI 仅支持 content:// 或 android.resource://，height 16..120（默认 64），不接受 https/file。TEXT/PROGRESS/GAUGE/CHART/IMAGE 可用 DATA 绑定 source/field。data.sources 类型：STATIC(value 对象)、HTTP(https url)、SYSTEM(system=BATTERY|CLOCK|NETWORK|LOCALE|STORAGE|DEVICE_INFO|BATTERY_DETAIL|STEPS_TODAY)、SCRIPT(script 字符串，定义 refresh(ctx) 返回扁平对象；可用 andagent.tool(name,args) 调设备工具)，支持 dependsOn、ttlSeconds、fallback、sample。最多 40 节点、6 层、8 数据源。用户说「做一个显示电量的小组件」等时使用。节点可选 visibleIf 条件显示（source/field/op/value，op 支持 eq/ne/lt/le/gt/ge/empty/notEmpty，根节点不可用，source 必须先定义在 data.sources；例：电量 <20 才显示 → {\"source\":\"sys\",\"field\":\"percent\",\"op\":\"lt\",\"value\":\"20\"}）。生成后调用 widget_save_and_pin 保存。"
+        "返回 WidgetSpec v3 结构化 catalog（8 种节点类型的 JSON Schema、绑定/数据源规则、限制、deviceFacts 字段表）与 10 个内置模板清单。" +
+            "template=<id> 取模板完整 JSON 供微调；spec_json 直接校验/保存；validate_only=true 只校验不保存；最后调用 widget_save_and_pin 保存。"
 
     override val parameters = schemaOf(
-        "spec_json" to strParam("完整 WidgetSpec JSON 字符串"),
+        "spec_json" to strParam("完整 WidgetSpec JSON 字符串；给出则校验/保存"),
+        "template" to strParam("内置模板 id：clock/battery/weather/agenda/sysmon/countdown/steps/trend/storage/network"),
         "validate_only" to strParam("true 时只校验不保存，返回解析结果"),
     )
 
     override suspend fun execute(args: JsonObject): String {
-        val raw = args.strArg("spec_json") ?: return "ERROR: 缺少 spec_json"
+        val raw = args.strArg("spec_json")?.trim().orEmpty()
+        val templateId = args.strArg("template")?.trim().orEmpty()
         val validateOnly = args.strArg("validate_only") == "true"
-        return runCatching {
-            val spec = SpecCodec.decode(raw) // throws on invalid
-            if (validateOnly == true) {
-                "VALID: WidgetSpec 合法（name=${spec.name}）。可调用 widget_save_and_pin 保存并请求上桌"
-            } else {
-                val id = WidgetApi.save(context, raw)
-                "WRITTEN: 小组件已保存（id=$id，name=${spec.name}）。提示用户：到桌面长按空白 → 选择 AndAgent 小组件添加，或由 widget_save_and_pin 直接发起系统 PIN 确认"
-            }
-        }.getOrElse { "ERROR: WidgetSpec 校验失败：${it.message ?: it.javaClass.simpleName}。请修正 JSON 后重试（字段名/类型必须严格符合 schema）" }
+        if (raw.isNotEmpty() && templateId.isNotEmpty()) {
+            return tr(
+                "ERROR: spec_json 与 template 只能给一个，不能同时传入",
+                "ERROR: Provide only one of spec_json or template, not both"
+            )
+        }
+        if (validateOnly && raw.isEmpty()) {
+            return tr(
+                "ERROR: validate_only=true 需要同时提供 spec_json",
+                "ERROR: validate_only=true requires spec_json"
+            )
+        }
+        if (raw.isNotEmpty()) {
+            return runCatching {
+                val spec = SpecCodec.decode(raw) // throws on invalid
+                if (validateOnly) {
+                    "VALID: WidgetSpec 合法（name=${spec.name}）。可调用 widget_save_and_pin 保存并请求上桌"
+                } else {
+                    val id = WidgetApi.save(context, raw)
+                    "WRITTEN: 小组件已保存（id=$id，name=${spec.name}）。提示用户：到桌面长按空白 → 选择 AndAgent 小组件添加，或由 widget_save_and_pin 直接发起系统 PIN 确认"
+                }
+            }.getOrElse { "ERROR: WidgetSpec 校验失败：${it.message ?: it.javaClass.simpleName}。请修正 JSON 后重试（字段名/类型必须严格符合 schema）" }
+        }
+        if (templateId.isNotEmpty()) {
+            val template = WidgetCatalog.find(context, templateId)
+                ?: return tr(
+                    "ERROR: 未知模板 $templateId。可用模板：" + WidgetCatalog.templates(context).joinToString(", ") { it.id },
+                    "ERROR: Unknown template $templateId. Available templates: " + WidgetCatalog.templates(context).joinToString(", ") { it.id }
+                )
+            return "TEMPLATE ${template.id}（${template.name}）\n${template.specJson}\n" +
+                tr(
+                    "在上面 JSON 基础上按需修改，然后调用 widget_save_and_pin({spec_json: ...})",
+                    "Edit the JSON as needed, then call widget_save_and_pin({spec_json: ...})"
+                )
+        }
+        return WidgetCatalog.catalogText(context) + "\n" + WidgetCatalog.templateIndexText(context) +
+            "\n" + tr(
+                "据此输出完整 WidgetSpec JSON，可先用 ```widget 围栏预览，再 widget_save_and_pin",
+                "Use this catalog to output a complete WidgetSpec JSON; preview it in a ```widget fence, then call widget_save_and_pin"
+            )
     }
 }
 
