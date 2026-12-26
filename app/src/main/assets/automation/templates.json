@@ -1,0 +1,346 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "wifi_home_backup",
+      "category": "network",
+      "title": {
+        "zh": "连家 WiFi 自动备份到 NAS",
+        "en": "Home Wi-Fi auto backup to NAS"
+      },
+      "summary": {
+        "zh": "连接指定家庭 WiFi 时由系统事件记录 wifi_connected，再由 cron 每 5 分钟运行的脚本轮询事件并用 ssh_upload 把文件上传到 NAS（远端文件名带事件时间戳，避免覆盖冲突）；需定位权限与已保存的 SSH 凭据：先用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话，credential 是凭据库里的昵称、不会自动成为会话别名，脚本的 ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话是进程内连接，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在；sys_triggers_on 只落事件，消费侧是 cron 定时脚本轮询（受省电/Doze 与『闹钟和提醒』影响，可能超过 5 分钟；脚本只回看最近 10 分钟事件，过久会漏）。",
+        "en": "Records a wifi_connected system event when the chosen home Wi-Fi connects, then a cron script running every 5 minutes polls the event and uploads files to a NAS with ssh_upload (the remote filename includes the event timestamp so existing files are not overwritten). Needs location permission and a saved SSH credential: first call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session; credential is the nickname stored in the credential vault and does not automatically become the session alias, and the script's ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error. sys_triggers_on only records events and the consumer is a cron script polling every 5 minutes (affected by battery saving/Doze and Alarms & reminders, delay can exceed 5 minutes; the script only looks back 10 minutes of events, older ones are missed)."
+      },
+      "trigger": {
+        "type": "sys_event",
+        "detail": {
+          "zh": "系统事件：sys_triggers_on(wifi_ssid) 只把 wifi_connected 写入 sys_events，不自动执行任务。",
+          "en": "System event: sys_triggers_on(wifi_ssid) only writes wifi_connected into sys_events and does not run tasks automatically."
+        }
+      },
+      "steps": [
+        {
+          "tool": "sys_triggers_on",
+          "args": "{\"wifi_ssid\":\"<HOME_WIFI_SSID>\"}",
+          "note": {
+            "zh": "把占位符 <HOME_WIFI_SSID> 替换为你的家庭 WiFi 名称；开启该 SSID 的 WiFi 连接事件记录；需定位权限才能读取 SSID 确认命中，无定位权限期间不记命中。",
+            "en": "Replace <HOME_WIFI_SSID> with your home Wi-Fi SSID; enables Wi-Fi connection event recording for that SSID. Location permission is required to read the SSID and confirm a match; without it no match is recorded."
+          }
+        },
+        {
+          "tool": "script_save",
+          "args": "{\"name\":\"wifi_backup.js\",\"code\":\"(function(){const raw=andagent.tool('sys_triggers_read',JSON.stringify({duration_min:10}));if(String(raw).startsWith('ERROR:')||String(raw).startsWith('CONFIRM_REQUIRED:')){return {status:'read_error',error:String(raw)};}let events=[];try{events=(JSON.parse(raw).events)||[];}catch(e){return {status:'read_error',error:String(e)};}const mark=Number(andagent.kv.get('wifi_backup','last_ts')||0);const hit=events.filter(e=>e.event==='wifi_connected'&&Number(e.timestamp||0)>mark).sort((a,b)=>Number(a.timestamp||0)-Number(b.timestamp||0)).pop();if(!hit){return {status:'idle'};}const local='<LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>';const dir='<NAS_REMOTE_DIR>';const base=String(local).split('/').pop();const remote=String(dir).replace(/\\\\/+$/,'')+'/backup-'+hit.timestamp+'-'+base;const up=andagent.tool('ssh_upload',JSON.stringify({session_id:'<SSH_SESSION_NICKNAME>',local_path:local,remote_path:remote,overwrite:false,confirm:false}));if(!String(up).startsWith('uploadedPath=')){return {status:'upload_failed',ts:hit.timestamp,error:String(up)};}andagent.kv.set('wifi_backup','last_ts',String(hit.timestamp));return {status:'uploaded',ts:hit.timestamp,remote:remote};})()\",\"description\":\"Home Wi-Fi backup to NAS\"}",
+          "note": {
+            "zh": "先保存脚本 wifi_backup.js（名称固定，后续 cron 步骤引用同一名字）；运行前把脚本内 <SSH_SESSION_NICKNAME>、<LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>、<NAS_REMOTE_DIR> 三个占位符替换为真实值。<SSH_SESSION_NICKNAME> 是 ssh_connect 的 nickname 会话别名（不是凭据昵称）：先调用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话，credential 填凭据库里保存的昵称且不会自动成为会话别名；会话是进程内连接，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。脚本读取最近 10 分钟事件，按 KV 水位 wifi_backup/last_ts 找最新的 wifi_connected；命中后调用 ssh_upload（远端路径 = <NAS_REMOTE_DIR>/backup-<事件时间戳>-<本地文件名>，overwrite=false），仅当返回以 uploadedPath= 开头才推进水位；失败不推进水位并在事件仍处于 10 分钟窗口时下次重试。",
+            "en": "Save script wifi_backup.js first (fixed name, referenced by a later cron step); replace the three placeholders <SSH_SESSION_NICKNAME>, <LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH> and <NAS_REMOTE_DIR> inside the script with real values. <SSH_SESSION_NICKNAME> is the ssh_connect nickname session alias (not the credential nickname): first call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session; credential is the nickname stored in the credential vault and does not automatically become the session alias; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error. It reads the last 10 minutes of events, finds the newest wifi_connected above the KV watermark wifi_backup/last_ts, then calls ssh_upload (remote path = <NAS_REMOTE_DIR>/backup-<event timestamp>-<local filename>, overwrite=false); the watermark advances only when the result starts with uploadedPath=; on failure the watermark is kept and the next poll retries while the event is still inside the 10-minute window."
+          }
+        },
+        {
+          "tool": "ssh_connect",
+          "args": "{\"credential\":\"<SSH_CREDENTIAL_NICKNAME>\",\"nickname\":\"<SSH_SESSION_NICKNAME>\"}",
+          "note": {
+            "zh": "把占位符 <SSH_CREDENTIAL_NICKNAME> 替换为凭据库里保存的昵称，<SSH_SESSION_NICKNAME> 替换为本次会话别名；首次连接会返回主机密钥 SHA256 指纹，向用户确认后带 confirm=true 重试建立会话（credential 是凭据库里的昵称，不会自动成为会话别名）；之后脚本的 ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用。会话保存在进程内存，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。",
+            "en": "Replace <SSH_CREDENTIAL_NICKNAME> with the nickname saved in the credential vault and <SSH_SESSION_NICKNAME> with the session alias; the first connection returns the host key SHA256 fingerprint — after the user confirms, retry with confirm=true to open the session (credential is the credential-vault nickname and does not automatically become the session alias). The script's ssh_upload then references the session alias <SSH_SESSION_NICKNAME>. Sessions live in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error."
+          }
+        },
+        {
+          "tool": "cron_create",
+          "args": "{\"name\":\"WiFi home backup\",\"schedule\":\"every 5m\",\"kind\":\"script\",\"payload\":\"wifi_backup.js\"}",
+          "note": {
+            "zh": "创建每 5 分钟运行的脚本任务消费事件；cron 到点执行受系统省电/Doze 与『闹钟和提醒』权限影响，延迟可能超过 5 分钟。",
+            "en": "Create a script task running every 5 minutes to consume events; cron execution is affected by battery saving/Doze and the Alarms & reminders permission, delay can exceed 5 minutes."
+          }
+        },
+        {
+          "tool": "sys_triggers_read",
+          "args": "{\"duration_min\":10}",
+          "note": {
+            "zh": "验证事件已写入 sys_events：应看到 wifi_connected 与 ssid；无定位权限时 ssidUnknown=true，指定 SSID 不记命中。",
+            "en": "Verify events are stored in sys_events: expect wifi_connected with ssid; without location permission ssidUnknown=true and a specific SSID records no match."
+          }
+        },
+        {
+          "tool": "cron_list",
+          "args": "{}",
+          "note": {
+            "zh": "验证 cron 任务已创建并查看下次运行时间。",
+            "en": "Verify the cron task exists and check its next run time."
+          }
+        }
+      ],
+      "tools": [
+        "sys_triggers_on",
+        "script_save",
+        "cron_create",
+        "sys_triggers_read",
+        "cron_list",
+        "ssh_connect",
+        "ssh_upload"
+      ],
+      "requires": {
+        "permissions": [
+          "android.permission.ACCESS_FINE_LOCATION"
+        ],
+        "notes": {
+          "zh": "读取当前 WiFi SSID 需要定位权限；SSH 凭据先在凭据库保存昵称，再用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话——credential 是凭据库里的昵称，不会自动成为会话别名，脚本/ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话保存在进程内，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在；ssh_upload 的 local_path 仅限 Download/AndAgentSsh 或 app_private；脚本内 <SSH_SESSION_NICKNAME>、<LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>、<NAS_REMOTE_DIR> 三个占位符需替换为真实值。",
+          "en": "Reading the current Wi-Fi SSID needs location permission; save a nickname in the credential vault first, then call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session — credential is the nickname stored in the credential vault and does not automatically become the session alias, and the script/ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error; ssh_upload local_path is limited to Download/AndAgentSsh or app_private; the three placeholders inside the script (<SSH_SESSION_NICKNAME>, <LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>, <NAS_REMOTE_DIR>) must be replaced with real values."
+        }
+      },
+      "runtime": "semi_auto",
+      "boundary": {
+        "zh": "事件源是系统广播（真实事件），sys_triggers_on 只把事件写入 sys_events，不会自动执行任务；消费侧是 cron 每 5 分钟运行的脚本轮询事件并调用 ssh_upload，因此存在延迟（受系统省电/Doze 与『闹钟和提醒』权限影响，可能超过 5 分钟）、轮询会耗电；脚本只回看最近 10 分钟事件，事件若因 Doze 延迟过久未被轮询到就会漏掉。live 脚本执行预算为 500ms（外层等待 1500ms），不适合 ssh_upload 这类重活，所以本模板不把上传放在 live 循环里。上传仅在 ssh_upload 返回 uploadedPath= 时推进水位，失败不推进并在事件仍在窗口内时下次重试；远端文件名带事件时间戳以避免覆盖已有文件（ssh_upload 覆盖仍需 overwrite=true 且 confirm=true）。SSH 先 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话：credential 是凭据库里的昵称，不会自动成为会话别名，脚本/ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话是进程内连接，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。指定 wifi_ssid 时需定位权限才能读取 SSID 确认命中，无定位权限期间不记命中。凭据用 credential nickname，凭据永不出现在对话与提示词里。",
+        "en": "The event source is a system broadcast (real event); sys_triggers_on only writes events into sys_events and does not execute tasks automatically. The consumer is a cron script polling every 5 minutes and calling ssh_upload, so there is delay (affected by battery saving/Doze and the Alarms & reminders permission, can exceed 5 minutes) and polling drains battery; the script only looks back 10 minutes of events, so an event delayed too long by Doze can be missed. Live script execution has a 500ms budget (outer wait 1500ms) and is not suitable for heavy work such as ssh_upload, so this template does not put uploads in a live loop. The watermark advances only when ssh_upload returns uploadedPath=; on failure it is kept and the next poll retries while the event is still in the window. The remote filename includes the event timestamp to avoid overwriting existing files (overwriting with ssh_upload still needs overwrite=true and confirm=true). Open the SSH session first with ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation): credential is the nickname stored in the credential vault and does not automatically become the session alias, and the script/ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error. A specific wifi_ssid needs location permission to confirm a match; without it no match is recorded. Credentials use a credential nickname and never appear in the conversation or prompt."
+      }
+    },
+    {
+      "id": "charger_night_backup",
+      "category": "power",
+      "title": {
+        "zh": "插上充电器夜间备份",
+        "en": "Nightly backup while charging"
+      },
+      "summary": {
+        "zh": "sys_triggers_on(power=true) 记录充电插拔事件；cron 每日 03:00 运行已保存脚本做夜间备份：脚本先读 battery_detail 确认当前确实在充电，再检查最近 24 小时电源事件序列的最后一条必须是 power_connected（插上后又拔掉则跳过），夜间窗口（0-6 点）判断也在脚本内完成；SSH 需先用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话（credential 是凭据库里的昵称，不会自动成为会话别名），脚本的 ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话保存在进程内存，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在；cron 受省电/Doze 与『闹钟和提醒』权限影响，且没有运行 agent 提示词的 kind。",
+        "en": "sys_triggers_on(power=true) records charging plug/unplug events; a cron job runs a saved script daily at 03:00 for nightly backup: the script first checks battery_detail to confirm the device is currently charging, then verifies the latest power event in the last 24 hours is power_connected (plugged then unplugged is skipped); the night window (0-6) check is also inside the script. For SSH, first call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session (credential is the nickname stored in the credential vault and does not automatically become the session alias), and the script's ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error. cron is affected by battery saving/Doze and the Alarms & reminders permission, and has no agent-prompt kind."
+      },
+      "trigger": {
+        "type": "sys_event",
+        "detail": {
+          "zh": "系统事件：sys_triggers_on(power=true) 只把 power_connected / power_disconnected 写入 sys_events，不自动执行任务。",
+          "en": "System event: sys_triggers_on(power=true) only writes power_connected / power_disconnected into sys_events and does not run tasks automatically."
+        }
+      },
+      "steps": [
+        {
+          "tool": "sys_triggers_on",
+          "args": "{\"power\":true}",
+          "note": {
+            "zh": "开启充电插拔事件记录；只落事件，不自动执行。",
+            "en": "Enable charging plug/unplug event recording; events only, no automatic execution."
+          }
+        },
+        {
+          "tool": "script_save",
+          "args": "{\"name\":\"night_backup.js\",\"code\":\"(function(){const b=andagent.tool('battery_detail',JSON.stringify({}));if(String(b).startsWith('ERROR:')){return {status:'battery_error',error:String(b)};}let charging=false;try{charging=JSON.parse(b).charging===true;}catch(e){return {status:'battery_error',error:String(e)};}if(!charging){return {status:'not_charging'};}const h=new Date().getHours();if(h<0||h>=6){return {status:'outside_night_window',hour:h};}const raw=andagent.tool('sys_triggers_read',JSON.stringify({duration_min:1440}));if(String(raw).startsWith('ERROR:')){return {status:'read_error',error:String(raw)};}let events=[];try{events=(JSON.parse(raw).events)||[];}catch(e){return {status:'read_error',error:String(e)};}const power=events.filter(e=>e.event==='power_connected'||e.event==='power_disconnected').sort((a,b)=>Number(a.timestamp||0)-Number(b.timestamp||0));const latest=power.pop();if(!latest){return {status:'no_charge_event'};}if(latest.event!=='power_connected'){return {status:'latest_power_event_unplugged'};}const mark=Number(andagent.kv.get('night_backup','last_ts')||0);if(Number(latest.timestamp||0)<=mark){return {status:'idle'};}const local='<LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>';const dir='<NAS_REMOTE_DIR>';const base=String(local).split('/').pop();const remote=String(dir).replace(/\\\\/+$/,'')+'/backup-'+latest.timestamp+'-'+base;const up=andagent.tool('ssh_upload',JSON.stringify({session_id:'<SSH_SESSION_NICKNAME>',local_path:local,remote_path:remote,overwrite:false,confirm:false}));if(!String(up).startsWith('uploadedPath=')){return {status:'upload_failed',ts:latest.timestamp,error:String(up)};}andagent.kv.set('night_backup','last_ts',String(latest.timestamp));return {status:'uploaded',ts:latest.timestamp,remote:remote};})()\",\"description\":\"Nightly backup while charging\"}",
+          "note": {
+            "zh": "先把夜间备份脚本保存为 night_backup.js（名称固定，cron 引用同一名字）。脚本顺序：battery_detail 确认 charging=true → 夜间窗口 0-6 点 → sys_triggers_read 最近 24 小时事件里取最后一条电源事件（power_connected 或 power_disconnected），只有它是 power_connected 才继续 → 按 KV 水位 night_backup/last_ts 去重 → ssh_upload（远端路径带事件时间戳，overwrite=false）。仅当返回 uploadedPath= 才推进水位。运行前替换脚本内 <SSH_SESSION_NICKNAME>、<LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH>、<NAS_REMOTE_DIR>；<SSH_SESSION_NICKNAME> 是 ssh_connect 的 nickname 会话别名（不是凭据昵称）：先调用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话，credential 填凭据库里保存的昵称且不会自动成为会话别名；会话是进程内连接，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。",
+            "en": "Save the nightly backup script as night_backup.js (fixed name, referenced by cron). Script order: battery_detail confirms charging=true, then the 0-6 night window, then sys_triggers_read over the last 24 hours and take the latest power event (power_connected or power_disconnected) — only continue if it is power_connected, then deduplicate with the KV watermark night_backup/last_ts, then ssh_upload (remote path includes the event timestamp, overwrite=false). The watermark advances only when the result starts with uploadedPath=. Replace <SSH_SESSION_NICKNAME>, <LOCAL_FILE_IN_DOWNLOAD_ANDAGENTSSH> and <NAS_REMOTE_DIR> inside the script before running; <SSH_SESSION_NICKNAME> is the ssh_connect nickname session alias (not the credential nickname): first call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session; credential is the nickname stored in the credential vault and does not automatically become the session alias; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error."
+          }
+        },
+        {
+          "tool": "ssh_connect",
+          "args": "{\"credential\":\"<SSH_CREDENTIAL_NICKNAME>\",\"nickname\":\"<SSH_SESSION_NICKNAME>\"}",
+          "note": {
+            "zh": "把占位符 <SSH_CREDENTIAL_NICKNAME> 替换为凭据库里保存的昵称，<SSH_SESSION_NICKNAME> 替换为本次会话别名；首次连接会返回主机密钥 SHA256 指纹，向用户确认后带 confirm=true 重试建立会话（credential 是凭据库里的昵称，不会自动成为会话别名）；之后脚本的 ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用。会话保存在进程内存，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。",
+            "en": "Replace <SSH_CREDENTIAL_NICKNAME> with the nickname saved in the credential vault and <SSH_SESSION_NICKNAME> with the session alias; the first connection returns the host key SHA256 fingerprint — after the user confirms, retry with confirm=true to open the session (credential is the credential-vault nickname and does not automatically become the session alias). The script's ssh_upload then references the session alias <SSH_SESSION_NICKNAME>. Sessions live in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error."
+          }
+        },
+        {
+          "tool": "cron_create",
+          "args": "{\"name\":\"Nightly backup\",\"schedule\":\"daily 03:00\",\"kind\":\"script\",\"payload\":\"night_backup.js\"}",
+          "note": {
+            "zh": "创建每日 03:00 的脚本任务；cron 到点执行受系统省电/Doze 与『闹钟和提醒』权限影响，cron 没有运行 agent 提示词的 kind。",
+            "en": "Create a daily 03:00 script task; execution is affected by battery saving/Doze and the Alarms & reminders permission, and cron has no agent-prompt kind."
+          }
+        },
+        {
+          "tool": "cron_list",
+          "args": "{}",
+          "note": {
+            "zh": "验证 cron 任务已创建并查看下次运行时间。",
+            "en": "Verify the cron task exists and check its next run time."
+          }
+        },
+        {
+          "tool": "cron_run_now",
+          "args": "{\"id\":\"<CRON_TASK_ID>\"}",
+          "note": {
+            "zh": "把占位符 <CRON_TASK_ID> 替换为 cron_create 返回的任务 id，立即触发一次验证脚本可执行（也可等 03:00 自动到点）。",
+            "en": "Replace <CRON_TASK_ID> with the task id returned by cron_create and run once now to verify the script (or wait for the 03:00 schedule)."
+          }
+        }
+      ],
+      "tools": [
+        "sys_triggers_on",
+        "script_save",
+        "cron_create",
+        "cron_list",
+        "sys_triggers_read",
+        "cron_run_now",
+        "ssh_connect",
+        "ssh_upload",
+        "battery_detail"
+      ],
+      "requires": {
+        "permissions": [],
+        "notes": {
+          "zh": "充电事件无需运行时权限；battery_detail 无权限要求；夜间窗口与当前充电状态判断都在 cron 脚本内完成；cron 受省电/Doze 与『闹钟和提醒』影响，精确调度需在系统授予『闹钟和提醒』；SSH 凭据先在凭据库保存昵称，再用 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话——credential 是凭据库里的昵称，不会自动成为会话别名，脚本/ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话保存在进程内，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在；凭据永不出现在对话与提示词里；ssh_upload 的 local_path 仅限 Download/AndAgentSsh 或 app_private。",
+          "en": "Charging events need no runtime permission; battery_detail needs no permission; the night-window and current-charging checks are done inside the cron script; cron is affected by battery saving/Doze and Alarms & reminders, and exact scheduling needs Alarms & reminders in system settings; save a nickname in the credential vault first, then call ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation) to open a session — credential is the nickname stored in the credential vault and does not automatically become the session alias, and the script/ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error; credentials never appear in the conversation or prompt; ssh_upload local_path is limited to Download/AndAgentSsh or app_private."
+        }
+      },
+      "runtime": "semi_auto",
+      "boundary": {
+        "zh": "sys_triggers_on 只记录充电事件，不会自动执行任务；夜间窗口（0-6 点）与「当前是否在充电」的判断都在 cron 脚本内完成：脚本用 battery_detail 读当前 charging（不为 true 则跳过），并检查最近 24 小时电源事件序列的最后一条必须是 power_connected（插上后又拔掉则跳过）；cron 到点执行受系统省电/Doze 与『闹钟和提醒』权限影响；cron 没有『运行 agent 提示词』的 kind，脚本只能用 andagent.* API 与 andagent.tool。上传仅在 ssh_upload 返回 uploadedPath= 时推进水位；失败不推进水位，且脚本只回看最近 24 小时电源事件，cron 每日 03:00 只跑一次——事件超出 24 小时窗口后不会再被读到，因此失败不会自动在次日重试，需要一次新的充电事件（重新插拔）或手动 cron_run_now 重试（手动运行同样要满足事件在 24 小时窗口内、当前在充电、处于 0-6 点这三个条件，不会绕过它们）。SSH 先 ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, 首次指纹确认后传 confirm=true) 建立会话：credential 是凭据库里的昵称，不会自动成为会话别名，脚本/ssh_upload 用会话别名 <SSH_SESSION_NICKNAME> 引用；会话是进程内连接，断开/重启后需重新 ssh_connect，否则 ssh_upload 返回 ERROR: SSH 会话不存在。凭据用 credential nickname，凭据永不出现在对话与提示词里。",
+        "en": "sys_triggers_on only records charging events and does not execute tasks automatically; the night-window (0-6) and current-charging checks are done inside the cron script: it reads the current charging flag via battery_detail (skips unless true) and verifies the latest power event in the last 24 hours is power_connected (plugged then unplugged is skipped). cron execution is affected by battery saving/Doze and the Alarms & reminders permission; cron has no agent-prompt kind and scripts can only use andagent.* APIs and andagent.tool. The watermark advances only when ssh_upload returns uploadedPath=; on failure the watermark is kept, and the script only looks back 24 hours of power events while cron runs only once daily at 03:00 — once an event falls outside the 24-hour window it is no longer read, so a failure is not retried automatically the next day; it needs a new charging event (replug) or a manual cron_run_now retry (a manual run still requires the event to be inside the 24-hour window, the device to be charging now, and the 0-6 night window; it does not bypass them). Open the SSH session first with ssh_connect(credential=<SSH_CREDENTIAL_NICKNAME>, nickname=<SSH_SESSION_NICKNAME>, confirm=true after the first fingerprint confirmation): credential is the nickname stored in the credential vault and does not automatically become the session alias, and the script/ssh_upload references the session alias <SSH_SESSION_NICKNAME>; sessions are held in process memory, so after a disconnect/restart call ssh_connect again or ssh_upload returns an SSH session does not exist error. Credentials use a credential nickname and never appear in the conversation or prompt."
+      }
+    },
+    {
+      "id": "new_photo_archive",
+      "category": "media",
+      "title": {
+        "zh": "新照片自动压缩归档",
+        "en": "Auto-compress new photos"
+      },
+      "summary": {
+        "zh": "用 cron 每 30 分钟运行脚本，通过 album_photos 取最新 20 张照片，与 KV 中已处理 id 集合（photo_archive/done_ids，最多保留 200 个）比对；未处理的新照片用 image_edit 压缩（resize 到 1600 宽），压缩副本由 image_edit 自动保存到 Pictures/AndAgent，原图保持不动；脚本跳过 bucket 为 AndAgent / 名称以 andagent_edit_ 开头的自身产物（image_edit 生成的副本），并把 savedPath 中的数字媒体 id 也记入 done_ids，不会重复归档自己生成的副本；这是定时轮询近似，没有系统级相册监听，间隔越短越耗电。",
+        "en": "A cron script runs every 30 minutes, fetches the latest 20 photos with album_photos, and compares them against a KV set of processed ids (photo_archive/done_ids, capped at 200); unprocessed photos are compressed with image_edit (resize to width 1600) and the compressed copy is saved by image_edit into Pictures/AndAgent, leaving originals untouched. The script skips its own outputs (image_edit copies) whose bucket is AndAgent or whose name starts with andagent_edit_, and also records the numeric media id from savedPath in done_ids, so it never re-archives its own generated copies. This is a polling approximation with no system-level photo listener; shorter intervals drain more battery."
+      },
+      "trigger": {
+        "type": "cron_poll",
+        "detail": {
+          "zh": "定时轮询：cron every 30m 运行脚本读取相册最新 20 张照片，近似『新照片』事件；设备没有 MediaStore ContentObserver 系统级监听。",
+          "en": "Scheduled polling: a cron every 30m script reads the latest 20 photos as an approximation of new-photo events; the device has no system-level MediaStore ContentObserver listener."
+        }
+      },
+      "steps": [
+        {
+          "tool": "script_save",
+          "args": "{\"name\":\"photo_archive.js\",\"code\":\"(function(){const CAP=200;const raw=andagent.tool('album_photos',JSON.stringify({limit:20,thumbnail:'false'}));if(String(raw).startsWith('ERROR:')){return {status:'read_error',error:String(raw)};}let photos=[];try{photos=(JSON.parse(raw).photos)||[];}catch(e){return {status:'read_error',error:String(e)};}let ids=[];try{ids=JSON.parse(andagent.kv.get('photo_archive','done_ids')||'[]');}catch(e){ids=[];}if(!Array.isArray(ids)){ids=[];}const done=new Set(ids.map(String));let processed=0;const failed=[];for(const p of photos){const id=String(p.id);const nm=String(p.name||'');const bk=String(p.bucket||'');if(nm.indexOf('andagent_edit_')===0||bk==='AndAgent'){continue;}if(done.has(id)){continue;}const ed=andagent.tool('image_edit',JSON.stringify({source:id,ops_json:'[{\\\"op\\\":\\\"resize\\\",\\\"width\\\":1600}]'}));if(String(ed).startsWith('ERROR:')||String(ed).startsWith('CONFIRM_REQUIRED:')){failed.push(id);continue;}let saved=null;try{saved=JSON.parse(ed).savedPath;}catch(e){saved=null;}if(!saved){failed.push(id);continue;}ids.push(id);done.add(id);processed++;const m=/^[a-z]+:\\\\/\\\\/.*\\\\/(\\\\d+)$/.exec(String(saved));if(m&&!done.has(m[1])){done.add(m[1]);ids.push(m[1]);}}if(ids.length>CAP){ids=ids.slice(ids.length-CAP);}andagent.kv.set('photo_archive','done_ids',JSON.stringify(ids));return {status:processed>0?'archived':'idle',processed:processed,failed:failed.length,failedIds:failed.slice(0,5)};})()\",\"description\":\"Compress new photos into Pictures/AndAgent\"}",
+          "note": {
+            "zh": "保存压缩脚本 photo_archive.js（名称固定，cron 引用同一名字）。脚本取相册最新 20 张，跳过 KV 已处理 id 集合 photo_archive/done_ids 中的照片；脚本还会跳过 bucket 为 AndAgent / 名称以 andagent_edit_ 开头的自身产物（image_edit 生成的副本），不会重复归档自己生成的副本；对每张新照片调用 image_edit（resize width=1600，副本保存到 Pictures/AndAgent），仅当 image_edit 返回 JSON 且 savedPath 非空才把该 id 记入 done_ids，若 savedPath 为 content://.../<数字> 形态，该数字 id 也会记入 done_ids（去重并受 200 上限截断）；失败的照片不记入，下次轮询重试。不移动、不删除原图。",
+            "en": "Save script photo_archive.js (fixed name, referenced by cron). It takes the latest 20 photos, skips ids already in the KV set photo_archive/done_ids, and also skips its own outputs (image_edit copies) whose bucket is AndAgent or whose name starts with andagent_edit_, so it never re-archives its own generated copies. It calls image_edit on each new photo (resize width=1600; the copy is saved into Pictures/AndAgent) and records the id in done_ids only when image_edit returns JSON with a non-empty savedPath; when savedPath is a content://.../<number> URI, that numeric id is also recorded in done_ids (deduplicated and capped at 200). Failed photos are not recorded and are retried on the next poll. Originals are never moved or deleted."
+          }
+        },
+        {
+          "tool": "cron_create",
+          "args": "{\"name\":\"New photo archive\",\"schedule\":\"every 30m\",\"kind\":\"script\",\"payload\":\"photo_archive.js\"}",
+          "note": {
+            "zh": "每 30 分钟定时轮询一次；间隔越短越耗电，可按需调整。",
+            "en": "Poll every 30 minutes; shorter intervals drain more battery, adjust as needed."
+          }
+        },
+        {
+          "tool": "album_photos",
+          "args": "{\"limit\":20,\"thumbnail\":\"false\"}",
+          "note": {
+            "zh": "验证相册可读并确认最新照片 id/uri；未授予相册权限时返回权限错误或拿不到数据。",
+            "en": "Verify photos are readable and check recent ids/uris; without photo permission it returns a permission error or no data."
+          }
+        },
+        {
+          "tool": "cron_list",
+          "args": "{}",
+          "note": {
+            "zh": "验证 cron 任务已创建并查看下次运行时间。",
+            "en": "Verify the cron task exists and check its next run time."
+          }
+        }
+      ],
+      "tools": [
+        "script_save",
+        "cron_create",
+        "album_photos",
+        "image_edit",
+        "cron_list"
+      ],
+      "requires": {
+        "permissions": [
+          "android.permission.READ_MEDIA_IMAGES"
+        ],
+        "notes": {
+          "zh": "读取相册需要 READ_MEDIA_IMAGES（Android 13+；旧系统使用 READ_EXTERNAL_STORAGE）；未授权时 album_photos 返回权限错误，脚本不处理任何照片；压缩副本由 image_edit 保存到 Pictures/AndAgent（Android 10+ 返回 content:// URI，10 以下为绝对路径，脚本不依赖路径形态）。",
+          "en": "Reading the photo library needs READ_MEDIA_IMAGES (Android 13+; older systems use READ_EXTERNAL_STORAGE); without permission album_photos returns a permission error and the script processes nothing; the compressed copy is saved by image_edit into Pictures/AndAgent (a content:// URI on Android 10+, an absolute path below 10; the script does not depend on either form)."
+        }
+      },
+      "runtime": "poll_only",
+      "boundary": {
+        "zh": "设备没有 MediaStore ContentObserver 系统级监听，本模板是 cron every 30m 的定时轮询近似，不是真正的新照片事件；轮询会耗电，间隔越短越耗电；cron 受系统省电/Doze 与『闹钟和提醒』权限影响；只处理相册最新 20 张内的新照片，更早的照片不会补处理；相册权限未授予时脚本拿不到数据；模板本身不会自动执行，需先保存脚本并创建 cron 任务。cron 脚本内的 image_edit 按计划自动执行、不逐次确认；只生成压缩副本到 Pictures/AndAgent，不移动、不删除原图（不调用 file_move，因为 image_edit 在 Android 10+ 返回 content:// URI 而非文件路径）。脚本跳过 bucket 为 AndAgent / 名称以 andagent_edit_ 开头的自身产物，不会重复归档自己生成的副本；若 image_edit 的 savedPath 为 content://.../<数字> 形态，该数字 id 也会记入 done_ids。",
+        "en": "There is no system-level MediaStore ContentObserver on the device; this template is a polling approximation using cron every 30m, not a real new-photo event. Polling drains battery and shorter intervals cost more; cron is affected by battery saving/Doze and the Alarms & reminders permission; only new photos within the latest 20 are processed, older ones are not backfilled; without photo permission the script gets no data. The template does not execute automatically; save the script and create the cron task first. Inside the cron script image_edit runs automatically on schedule without per-call confirmation; it only creates compressed copies in Pictures/AndAgent and never moves or deletes originals (file_move is not used because image_edit returns a content:// URI on Android 10+, not a file path). The script skips its own outputs whose bucket is AndAgent or whose name starts with andagent_edit_ and never re-archives its own generated copies; when image_edit returns a content://.../<number> savedPath, that numeric id is also recorded in done_ids."
+      }
+    },
+    {
+      "id": "meeting_dnd",
+      "category": "focus",
+      "title": {
+        "zh": "会议日历自动勿扰",
+        "en": "Auto DND during calendar meetings"
+      },
+      "summary": {
+        "zh": "用 cron 每 10 分钟运行脚本，通过 calendar_events 回看最近 12 小时并向后看 10 分钟查找进行中的会议（beginMs ≤ now < endMs），进入会议时 dnd_set(priority) 并把会议结束时间记到 KV（meeting_dnd/active_until）持续保持勿扰，会议结束后 dnd_set(off)；无系统级日历事件监听，需先授权勿扰访问权限。",
+        "en": "A cron script runs every 10 minutes and uses calendar_events to look back 12 hours and 10 minutes ahead for an ongoing meeting (beginMs <= now < endMs); when a meeting starts it calls dnd_set(priority) and stores the meeting end time in KV (meeting_dnd/active_until) to keep DND on, then dnd_set(off) when the meeting is over. There is no system-level calendar event listener; grant DND access permission first."
+      },
+      "trigger": {
+        "type": "cron_poll",
+        "detail": {
+          "zh": "定时轮询：cron every 10m 运行脚本回看最近 12 小时日历并近似会议开始/结束事件；设备没有系统级日历事件监听。",
+          "en": "Scheduled polling: a cron every 10m script looks back 12 hours of the calendar as an approximation of meeting start/end; the device has no system-level calendar event listener."
+        }
+      },
+      "steps": [
+        {
+          "tool": "dnd_permission",
+          "args": "{}",
+          "note": {
+            "zh": "先打开系统「勿扰访问权限」设置页并授权；未授权时 dnd_set 返回 ERROR，不代点系统弹窗。",
+            "en": "Open the system DND access settings page and grant permission first; without it dnd_set returns ERROR and the app never taps system dialogs."
+          }
+        },
+        {
+          "tool": "script_save",
+          "args": "{\"name\":\"meeting_dnd.js\",\"code\":\"(function(){const NS='meeting_dnd';const now=Date.now();const prev=andagent.kv.get(NS,'active')==='1';let until=Number(andagent.kv.get(NS,'active_until')||0);let inMeeting=prev&&until>now;if(!inMeeting){const raw=andagent.tool('calendar_events',JSON.stringify({start:String(now-43200000),end:String(now+600000)}));if(String(raw).startsWith('ERROR:')){return {status:'read_error',error:String(raw),was_active:prev};}let events=[];try{events=(JSON.parse(raw).events)||[];}catch(e){return {status:'read_error',error:String(e),was_active:prev};}let maxUntil=now;for(const e of events){const b=Number(e.beginMs||0);const en=Number(e.endMs||0);if(b<=now&&now<en&&en>maxUntil){maxUntil=en;}}inMeeting=maxUntil>now;until=inMeeting?maxUntil:0;}if(inMeeting&&!prev){const res=andagent.tool('dnd_set',JSON.stringify({mode:'priority'}));if(!String(res).startsWith('WRITTEN:')){return {status:'dnd_failed',error:String(res),inMeeting:true};}andagent.kv.set(NS,'active','1');andagent.kv.set(NS,'active_until',String(until));return {status:'enabled',until:until};}if(inMeeting&&prev){if(until>0){andagent.kv.set(NS,'active_until',String(until));}return {status:'holding',until:until};}if(!inMeeting&&prev){const res=andagent.tool('dnd_set',JSON.stringify({mode:'off'}));if(!String(res).startsWith('WRITTEN:')){return {status:'dnd_failed',error:String(res),was_active:true};}andagent.kv.set(NS,'active','0');andagent.kv.set(NS,'active_until','0');return {status:'disabled'};}return {status:'idle'};})()\",\"description\":\"Auto DND during meetings\"}",
+          "note": {
+            "zh": "保存会议勿扰脚本 meeting_dnd.js（名称固定，cron 引用同一名字）。脚本查询窗口是过去 12 小时到未来 10 分钟（calendar_events 只按 DTSTART 落在窗口内筛选，所以要回看才能发现已开始的会议）；只要当前在会议中或 KV 记录的 active_until 尚未到期就保持/开启勿扰；仅当 dnd_set 返回以 WRITTEN: 开头才更新 active/active_until；缺结束时间（endMs）的事件按非进行中处理。",
+            "en": "Save the meeting DND script as meeting_dnd.js (fixed name, referenced by cron). Its query window is the past 12 hours to 10 minutes ahead (calendar_events filters by DTSTART inside the window, so a look-back is required to find meetings already running); DND is held or turned on while a meeting is ongoing or the stored active_until has not expired; active/active_until are updated only when dnd_set returns a string starting with WRITTEN:; events without endMs are treated as not ongoing."
+          }
+        },
+        {
+          "tool": "cron_create",
+          "args": "{\"name\":\"Meeting DND\",\"schedule\":\"every 10m\",\"kind\":\"script\",\"payload\":\"meeting_dnd.js\"}",
+          "note": {
+            "zh": "每 10 分钟轮询一次日历；轮询会耗电，间隔越短越耗电。",
+            "en": "Poll the calendar every 10 minutes; polling drains battery and shorter intervals cost more."
+          }
+        },
+        {
+          "tool": "dnd_read",
+          "args": "{}",
+          "note": {
+            "zh": "验证当前勿扰模式与 notificationPolicyAccessGranted 状态。",
+            "en": "Verify the current DND mode and notificationPolicyAccessGranted state."
+          }
+        },
+        {
+          "tool": "calendar_events",
+          "args": "{\"start\":\"<WINDOW_START_YYYY_MM_DD_HH_MM>\",\"end\":\"<WINDOW_END_YYYY_MM_DD_HH_MM>\"}",
+          "note": {
+            "zh": "把 <WINDOW_START_YYYY_MM_DD_HH_MM>、<WINDOW_END_YYYY_MM_DD_HH_MM> 替换为具体起止时间（如 2026-11-01 08:00），验证日历可读并查看事件起止时间（beginMs/endMs）。",
+            "en": "Replace <WINDOW_START_YYYY_MM_DD_HH_MM> and <WINDOW_END_YYYY_MM_DD_HH_MM> with concrete times (for example 2026-11-01 08:00) to verify the calendar is readable and inspect event start/end times (beginMs/endMs)."
+          }
+        }
+      ],
+      "tools": [
+        "dnd_permission",
+        "script_save",
+        "cron_create",
+        "calendar_events",
+        "dnd_set",
+        "dnd_read"
+      ],
+      "requires": {
+        "permissions": [
+          "android.permission.READ_CALENDAR"
+        ],
+        "notes": {
+          "zh": "读取日历需要 READ_CALENDAR；修改勿扰需在系统设置授予『勿扰访问权限』（先调用 dnd_permission）；不代点系统弹窗。",
+          "en": "Reading the calendar needs READ_CALENDAR; changing DND needs DND access permission in system settings (call dnd_permission first); the app never taps system dialogs."
+        }
+      },
+      "runtime": "poll_only",
+      "boundary": {
+        "zh": "设备没有系统级日历事件监听，本模板用 cron every 10m 定时轮询 calendar_events 近似会议开始/结束（轮询会耗电，间隔越短越耗电；cron 受系统省电/Doze 与『闹钟和提醒』权限影响）；calendar_events 按 DTSTART 落在查询窗口内筛选，脚本回看 12 小时并以 KV 记录会议结束时间（meeting_dnd/active_until）在长会议期间持续保持勿扰；缺结束时间（endMs）的事件按非进行中处理；未授予『勿扰访问权限』时 dnd_set 返回 ERROR，不代点系统弹窗，脚本不会更新状态、下次轮询重试；模板本身不会自动执行，需先保存脚本并创建 cron 任务。cron 脚本内的 dnd_set 按计划自动执行，不逐次确认，用户保存脚本/建任务前应先核对脚本内容；dnd_permission 未授权时 dnd_set 返回 ERROR。",
+        "en": "There is no system-level calendar event listener; this template polls calendar_events every 10m as an approximation of meeting start/end (polling drains battery, shorter intervals cost more; cron is affected by battery saving/Doze and the Alarms & reminders permission). calendar_events filters by DTSTART inside the query window, so the script looks back 12 hours and stores the meeting end time in KV (meeting_dnd/active_until) to keep DND on through long meetings; events without endMs are treated as not ongoing; without DND access permission dnd_set returns ERROR and the app never taps system dialogs, the script keeps state unchanged and retries on the next poll. The template does not execute automatically; save the script and create the cron task first. Inside the cron script dnd_set runs automatically on schedule without per-call confirmation, so review the script before saving it or creating the task; without dnd_permission authorization dnd_set returns ERROR."
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import { currentLanguage, translate } from "./i18n";
 import { findWidgetTemplate, widgetCatalogText, widgetTemplateIndexText, widgetTemplates } from "./widgetCatalog";
+import { runAutomationTemplates } from "./automationTemplates";
 import { appConfirm, appRichConfirm, buildDecisionSpec, cancelConfirmDialog, type DecisionParts } from "./ConfirmDialog";
 import { loadConfirmMode } from "./confirmMode";
 import { TOOL_DESTRUCTIVE, TOOL_META } from "./toolMeta";
@@ -89,6 +90,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "- 反射桥：android_reflect 可查 AudioManager、MediaRouter、CameraManager/CameraCharacteristics、SensorManager、PowerManager、ActivityManager、ConnectivityManager、Build/SystemClock、Settings.System/Global/Secure、TelephonyManager、DisplayManager、PackageManager 白名单 API；批量声明的 api_* 工具见工具列表。优先用专门工具，反射做长尾查询。",
   "- 通用 Intent：intent_send 可发任意 action（拍照 IMAGE_CAPTURE / 分享 SEND / 选择器 PICK 等），不确定接收方先用 intent_resolve 探查；发给第三方 app 的标准 scheme 跳转优先 open_uri，特殊 action 才用 intent_send；自定义广播用 intent_broadcast（系统保护广播被拦截）。",
   "- 桌面小组件：widget_generate 先规划 WidgetSpec v3 JSON，widget_save_and_pin 保存并请求添加；数据可绑定系统或 QuickJS 工具；可先用 widget_generate({template:\"<id>\"}) 取精修模板再微调",
+  "- 联动模板：automation_templates 列出 4 个感知自动化模板（连家 WiFi→备份 / 充电→夜间备份 / 新照片→归档 / 会议→勿扰）；先 action=list 再 action=detail 传 id 取完整 steps，按 steps 逐个调用真实工具并提醒用户确认；模板只读，本身不会自动执行（sys_triggers 只落事件、无系统级日历/相册监听，消费侧靠 cron 定时脚本轮询；live 脚本执行预算为 500ms（外层等待 1500ms），不适合 ssh_upload 等重活）。",
   "- NFC：nfc_status / nfc_read（UID、tech 列表、NDEF）/ nfc_write_text / nfc_write_uri / nfc_write_raw（写 NDEF）/ nfc_hce_status；MIFARE 深度读写：nfc_mf_dump（Classic 逐扇区认证 + 全卡 hex/ASCII dump，存 .bin）/ nfc_mf_write_block（Classic 写块）/ nfc_ul_read / nfc_ul_write_page（Ultralight/NTAG 页读写）/ nfc_keys_manage（自定义 key 库，可导入 MCT/Proxmark3 字典）。贴卡类工具调用前先提示用户贴卡；碰卡拉起对话时该次贴卡数据已缓存，nfc_read 直接调用即得（无需再提示贴卡）、force=true 可强制重新贴卡读取实时数据；写类必须先说明改动并让用户确认。合规：MIFARE Classic 的 Crypto-1 已被破解，上述 MIFARE 读写工具仅可用于你自己拥有的卡或获得授权的安全测试，禁止用于未授权的卡片。",
   "- ISO-DEP APDU 透传：nfc_iso_dep_info（ATS/历史字节、最大传输长度、compact TLV）→ nfc_iso_dep_transceive（IsoDep.transceive，apdu 可多条 hex，aid 可先自动 SELECT，SW=61xx 自动 GET RESPONSE）用于公交卡余额、门禁卡、DESFire、电子护照。命中证件（eMRTD/eID）或支付类 AID 时工具返回 CONFIRM_REQUIRED：必须先向用户说明读什么、为什么读，取得当面同意后带 confirm_privacy=true 与 purpose=<如实转述用户用途> 重试，禁止自行编造 purpose；含写入/擦除/校验 PIN 指令需 confirm=true。",
   "- FeliCa（日系卡）：nfc_felica_info（IDm/PMm/系统码）/ nfc_felica_read_blocks（Read Without Encryption 读 16 字节块，服务码如 008B）/ nfc_felica_transceive（原始帧透传）。写/认证类命令需 confirm=true。",
@@ -145,6 +147,7 @@ export const DEFAULT_SYSTEM_PROMPT_EN = [
   "- Reflection: android_reflect exposes allowlisted methods of AudioManager, MediaRouter, CameraManager/CameraCharacteristics, SensorManager, PowerManager, ActivityManager, ConnectivityManager, Build/SystemClock, Settings.System/Global/Secure, TelephonyManager, DisplayManager, and PackageManager. Prefer dedicated tools; use reflection for other queries.",
   "- Intents: intent_send sends actions such as IMAGE_CAPTURE / SEND / PICK. Probe unknown handlers with intent_resolve. Prefer open_uri for standard app links; intent_broadcast handles custom broadcasts, while protected broadcasts are blocked.",
   "- Widgets: plan WidgetSpec v3 JSON with widget_generate, then save and request pinning with widget_save_and_pin. Data can bind to system or QuickJS tools. Start from a refined template with widget_generate({template:\"<id>\"}) and tweak it.",
+  "- Automation templates: automation_templates lists 4 sensing-automation templates (home Wi-Fi→backup / charging→nightly backup / new photos→archive / meeting→DND). Call action=list first, then action=detail with an id for full steps; follow the steps one by one with real tools and ask the user to confirm. The catalog is read-only and templates never execute automatically (sys_triggers only records events, there is no system-level calendar/photo listener; consumption relies on cron scheduled script polling; live script execution has a 500ms budget (outer wait 1500ms) and is not suitable for heavy work such as ssh_upload).",
   "- NFC: nfc_status / nfc_read (UID, tech, NDEF) / nfc_write_text / nfc_write_uri / nfc_write_raw / nfc_hce_status. MIFARE: nfc_mf_dump (Classic sector authentication and full hex/ASCII dump saved as .bin), nfc_mf_write_block, nfc_ul_read, nfc_ul_write_page, nfc_keys_manage (custom key library, MCT/Proxmark3 dictionaries). Ask the user to tap a card before read tools, except when a conversation was opened by a tap: that tap is cached, so call nfc_read directly (no re-tap needed); force=true forces a fresh tap for real-time data. Explain writes and obtain confirmation. Crypto-1 is broken; use these tools only on your own cards or authorized security tests, never on unauthorized cards.",
   "- ISO-DEP APDUs: nfc_iso_dep_info (ATS/historical bytes, max transceive length, compact TLV) then nfc_iso_dep_transceive (IsoDep.transceive; several hex APDUs per call, optional aid auto-SELECT, automatic GET RESPONSE for SW=61xx). Covers transit balances, access control, DESFire and electronic passports. Travel-document (eMRTD/eID) and payment AIDs return CONFIRM_REQUIRED: explain what is read and why, obtain in-person consent, then retry with confirm_privacy=true and purpose=<the user's own words>; never invent a purpose. Write/erase/PIN-verify instructions also need confirm=true.",
   "- FeliCa (Japanese cards): nfc_felica_info (IDm/PMm/system code), nfc_felica_read_blocks (Read Without Encryption, 16-byte blocks, e.g. service 008B), nfc_felica_transceive (raw frames). Write/authentication commands need confirm=true.",
@@ -807,6 +810,10 @@ export function execTool(
     if (!bridge()) {
       return Promise.resolve({ ok: false, result: translate("widgetSpecNeedsApp") });
     }
+  }
+  // R119①: 联动模板目录本地拦截（只读；不依赖原生桥，浏览器预览也能返回目录）。
+  if (name === "automation_templates") {
+    return Promise.resolve(runAutomationTemplates(args));
   }
   const b = bridge();
   if (!b) {
