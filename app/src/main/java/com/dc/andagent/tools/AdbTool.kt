@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import com.dc.andagent.adb.AdbAuth
 import com.dc.andagent.adb.AdbClient
@@ -27,13 +28,14 @@ import java.io.File
 import java.security.KeyPair
 import java.util.concurrent.ConcurrentHashMap
 
-/** 注册进 MainActivity 工具表的 ADB 工具族（R100 ② 7 个 + R103 scrcpy 2 个 + 配对 1 个 + R122 adb_input）。 */
+/** 注册进 MainActivity 工具表的 ADB 工具族（R100 ② 7 个 + R103 scrcpy 2 个 + 配对 2 个 + R122 adb_input + R102 adb_local_port）。 */
 val ADB_TOOLS = listOf(
     "adb_connect", "adb_devices", "adb_disconnect",
     "adb_shell", "adb_screencap", "adb_pull", "adb_push",
     "adb_input",
     AdbPairTool.NAME,
     AdbQrPairTool.NAME,
+    AdbLocalPortRules.TOOL,
 ) + AdbScrcpyToolSpec.NAMES
 
 /**
@@ -481,6 +483,8 @@ class AdbTool(private val context: Context, override val name: String) : Tool {
             "向 ADB 目标机注入输入（纯 shell：input tap/swipe/draganddrop/keyevent/text）。target 必填（先用 adb_connect 登记）；action=tap（x/y）、swipe（x/y/x2/y2，duration_ms 默认 300）、drag（x/y/x2/y2，duration_ms 默认 300）、key（keycode，0..65535）、text（要键入的 ASCII 文本）。text 会做 shell 单引号转义并把空格转成 %s（AOSP input 命令要求），中文/emoji 等非 ASCII 如实拒绝并提示改用剪贴板；不做原生控制通道注入。破坏性：改变目标机输入/界面状态，走 web 确认闸。"
         AdbPairTool.NAME -> AdbPairTool.description
         AdbQrPairTool.NAME -> AdbQrPairTool.description
+        AdbLocalPortRules.TOOL ->
+            "读取本机无线调试主端口（尽力从 Settings.Secure adb_wireless_debugging_port 读取；该键在不同 ROM/系统版本可能读不到，读不到即返回 -1，绝不伪造端口）与 adb 调试开关（Settings.Secure adb_enabled，仅供诊断，不作为可用性判据），返回 JSON（available/port/adbEnabled/backend/detail/steps）。用于本机 loopback ADB 自提权（Android 11+，无需 root）：开启无线调试 → 首次 adb_pair(host=\"127.0.0.1\", pairing_port=弹窗配对端口, pairing_code=6位码) → adb_connect(host=\"127.0.0.1\", port=返回的 port) → adb_shell 以 shell(2000) 身份执行 pm grant / appops set / settings put 等。读不到端口时如实返回 available=false 并给出手动读端口引导，绝不伪造端口。只读，无参数。"
         in AdbScrcpyToolSpec.NAMES -> AdbScrcpyToolSpec.description(name)
         else -> "ADB 工具"
     }
@@ -535,6 +539,7 @@ class AdbTool(private val context: Context, override val name: String) : Tool {
         )
         AdbPairTool.NAME -> AdbPairTool.parameters
         AdbQrPairTool.NAME -> AdbQrPairTool.parameters
+        AdbLocalPortRules.TOOL -> schemaOf()
         in AdbScrcpyToolSpec.NAMES -> AdbScrcpyToolSpec.parameters(name)
         else -> schemaOf()
     }
@@ -561,9 +566,21 @@ class AdbTool(private val context: Context, override val name: String) : Tool {
             AdbPairTool.NAME -> AdbPairTool.execute(args, { AdbSessionHub.adbPublicKey() }) { host, fp ->
                 AdbSessionHub.rememberPairing(host, fp)
             }
+            AdbLocalPortRules.TOOL -> doLocalPort()
             in AdbScrcpyToolSpec.NAMES -> AdbScrcpyToolSpec.execute(context, name, args)
             else -> "ERROR: 未知 ADB 工具"
         }
+    }
+
+    /** R102：读本机无线调试端口与 adb 调试开关（never-crash：读失败回落 -1，不伪造端口）。 */
+    private fun doLocalPort(): String {
+        val port = runCatching {
+            Settings.Secure.getInt(context.contentResolver, AdbLocalPortRules.KEY_WIRELESS_PORT, -1)
+        }.getOrDefault(-1)
+        val adbEnabled = runCatching {
+            Settings.Secure.getInt(context.contentResolver, AdbLocalPortRules.KEY_ADB_ENABLED, -1)
+        }.getOrDefault(-1)
+        return AdbLocalPortRules.statusJson(port, adbEnabled)
     }
 
     private fun doConnect(args: JsonObject): String {

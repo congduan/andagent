@@ -128,6 +128,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   adb_mirror_stop: { label: "停止浮窗投屏", labelEn: "Stop ADB mirror", icon: "video" },
   // R122: 输入注入双通道（与 Kotlin destructive 对齐：bt_hid_send / adb_input 改变目标状态）
   adb_input: { label: "ADB 注入输入", labelEn: "ADB input", icon: "keyboard", destructive: true },
+  // R102: 本机 loopback ADB 自提权端口读取（只读，不标 destructive）
+  adb_local_port: { label: "本机 ADB 端口", labelEn: "Local ADB port", icon: "plug" },
   bt_hid_register: { label: "注册蓝牙 HID", labelEn: "Register BT HID", icon: "bluetooth" },
   bt_hid_send: { label: "发送 HID 输入", labelEn: "Send HID input", icon: "keyboard", destructive: true },
   bt_hid_unregister: { label: "注销蓝牙 HID", labelEn: "Unregister BT HID", icon: "bluetooth" },
