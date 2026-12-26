@@ -50,19 +50,20 @@ object AutomationTemplateRules {
 
     /** zh-CN → zh、en-US → en；空/未知回退到 [fallback]（同样归一化，默认 zh）。 */
     fun normalizeLang(raw: String?, fallback: String = "zh"): String {
-        val value = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val value = AutomationSetupRules.trimWs(raw ?: "").lowercase(Locale.ROOT)
         return when {
             value.startsWith("zh") -> "zh"
             value.startsWith("en") -> "en"
             else -> {
-                val fb = fallback.trim().lowercase(Locale.ROOT)
+                val fb = AutomationSetupRules.trimWs(fallback).lowercase(Locale.ROOT)
                 if (fb.startsWith("en")) "en" else "zh"
             }
         }
     }
 
     /** 模板 id 归一化：trim + lowercase。 */
-    fun normalizeId(raw: String?): String = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    fun normalizeId(raw: String?): String =
+        AutomationSetupRules.trimWs(raw ?: "").lowercase(Locale.ROOT)
 
     fun parseDocument(raw: String): AutomationDocument {
         val root = try {
@@ -329,9 +330,10 @@ class AutomationTemplatesTool(private val context: Context) : Tool {
     )
 
     override suspend fun execute(args: JsonObject): String {
-        val rawAction = args.strArg("action")
-        val action = rawAction?.trim()?.lowercase(Locale.ROOT) ?: "list"
-        val lang = AutomationCatalog.resolveLang(args.strArg("lang"))
+        // R119② 必修（二轮）: 直接取原始字符串，判空/归一化统一用显式 trimWs，与 web 侧一致。
+        val rawAction = args.rawStrArg("action")
+        val action = AutomationSetupRules.trimWs(rawAction ?: "").lowercase(Locale.ROOT).ifEmpty { "list" }
+        val lang = AutomationCatalog.resolveLang(args.rawStrArg("lang"))
         return when (action) {
             "list" -> runCatching {
                 AutomationCatalog.listJson(context, lang)
@@ -340,10 +342,10 @@ class AutomationTemplatesTool(private val context: Context) : Tool {
                 else "ERROR: ${it.message ?: it.javaClass.simpleName}"
             }
             "detail" -> runCatching {
-                val rawId = args.strArg("id")
+                val rawId = args.rawStrArg("id")
                 val ids = AutomationCatalog.ids(context)
                 val available = ids.joinToString(", ")
-                if (rawId == null) {
+                if (rawId == null || AutomationSetupRules.trimWs(rawId).isEmpty()) {
                     return@runCatching if (lang == "en") {
                         "ERROR: action=detail requires id (available: $available)"
                     } else {

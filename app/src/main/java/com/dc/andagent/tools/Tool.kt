@@ -62,6 +62,13 @@ fun numParam(description: String): JsonObject = buildJsonObject {
 fun JsonObject.strArg(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
+/**
+ * Raw string argument: only JSON strings, no trimming/blank filtering.
+ * 与 web 侧 `typeof a.x === "string" ? a.x : undefined` 对齐；判空由调用方用显式字符集 trimWs 完成。
+ */
+fun JsonObject.rawStrArg(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
 fun JsonObject.intArg(key: String): Int? = strArg(key)?.toIntOrNull()
 
 fun JsonObject.floatArg(key: String): Float? = strArg(key)?.toFloatOrNull()

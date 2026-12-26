@@ -26,6 +26,7 @@ import { SettingsHead } from "./SettingsHead";
 import { CameraShutterPage } from "./CameraShutterPage";
 import { LumeFlashPage } from "./LumeFlashPage";
 import { LocalModelPage } from "./LocalModelPage";
+import { AutomationTemplatesPage } from "./AutomationTemplatesPage";
 import { showError, showResult, showSuccess } from "./toast";
 
 type Props = {
@@ -47,7 +48,7 @@ type Props = {
 export type SettingsPage =
   | "home" | "model" | "prompt" | "appearance" | "memory" | "automation"
   | "ssh" | "skills" | "mcp" | "extensions" | "search" | "storage" | "data" | "about" | "notices"
-  | "camera" | "lumeFlash" | "localModel";
+  | "camera" | "lumeFlash" | "localModel" | "automationTemplates";
 
 type ProjectionStatus = ReturnType<typeof getProjectionStatus>;
 type DevToolsStatus = ReturnType<typeof getDevToolsStatus> | null;
@@ -510,6 +511,7 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
     { key: "skills", group: "extend", icon: "puzzle", tint: "#10b981", title: t("skills"), sub: `${t("install")} · ${t("enabled")} · ${t("search")}`, badge: skillsLoaded ? `${skills.length}` : undefined, badgeTone: "count" },
     { key: "mcp", group: "extend", icon: "plug", tint: "#0ea5e9", title: t("mcpTitle"), sub: t("mcpHomeSub"), badge: mcpLoaded ? `${mcpServers.length}` : undefined, badgeTone: "count" },
     { key: "automation", group: "extend", icon: "timer", tint: "#f59e0b", title: t("cron"), sub: t("cronNote"), badge: cronLoaded ? `${cronTasks.length}` : undefined, badgeTone: "count" },
+    { key: "automationTemplates", group: "extend", icon: "sparkles", tint: "#d97706", title: t("automationTemplates"), sub: t("automationTemplatesSub") },
     { key: "search", group: "extend", icon: "search", tint: "#f97316", title: t("searchEngines"), sub: t("searchEnginesSub") },
     { key: "ssh", group: "extend", icon: "key", tint: "#f43f5e", title: t("sshCredentials"), sub: t("sshCredentialsGroupSub"), badge: credsLoaded ? `${creds.length}` : undefined, badgeTone: "count" },
     { key: "storage", group: "device", icon: "hard-drive", tint: "#14b8a6", title: t("storageGroup"), sub: external.degraded ? t("storageModeDegraded") : t("storageModePublic"), badge: external.hasSnapshot ? "ok" : undefined, badgeTone: external.hasSnapshot ? "ok" : "warn" },
@@ -1203,11 +1205,13 @@ export function SettingsPanel({ settings, page, onNavigate, onBack, onClose, onS
   const cameraPage = sub(t("cameraShutter"), <CameraShutterPage />);
   const lumeFlashPage = sub(t("lumeFlash"), <LumeFlashPage />);
   const localModelPage = sub(t("localModel"), <LocalModelPage />);
+  const automationTemplatesPage = sub(t("automationTemplates"), <AutomationTemplatesPage />);
 
   const subPages: Record<SettingsPage, React.ReactNode> = {
     home: null, model: modelPage, prompt: promptPage, appearance: appearancePage, memory: memoryPage,
     automation: automationPage, skills: skillsPage, mcp: mcpPage, ssh: sshPage, extensions: extensionsPage,
     camera: cameraPage, lumeFlash: lumeFlashPage, localModel: localModelPage,
+    automationTemplates: automationTemplatesPage,
     search: searchPage, storage: storagePage, data: dataPage, about: aboutPage, notices: noticesPage,
   };
 

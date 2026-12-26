@@ -308,6 +308,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   sys_triggers_read: { label: "系统触发事件", labelEn: "System trigger events", icon: "activity" },
   // R119①: 感知自动化联动模板目录（只读，非破坏性）。
   automation_templates: { label: "联动模板", labelEn: "Automation templates", icon: "sparkles" },
+  // R119②: 联动模板配置（非破坏性）。
+  automation_template_config: { label: "联动模板配置", labelEn: "Automation template config", icon: "sparkles", destructive: false },
   // OPPO Watch S（Glyphix OS）侧载 + 手机端构建
   glyphix_status: { label: "手表通道状态", labelEn: "Watch channel status", icon: "smartphone" },
   glyphix_toolchain: { label: "手表构建工具链", labelEn: "Watch build toolchain", icon: "download" },

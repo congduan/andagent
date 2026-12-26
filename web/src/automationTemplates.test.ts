@@ -764,3 +764,20 @@ describe("R119① automation_templates · script behavior (executed in Node)", (
     expect(calls[0].args.mode).toBe("off");
   });
 });
+
+describe("R119② trimWs action/id", () => {
+  it("U+0085 包裹的 action/id 可识别，U+001C 不裁剪", () => {
+    const list = runAutomationTemplates({ action: "\u0085LIST\u0085", lang: "en" });
+    expect(list.ok).toBe(true);
+    expect(list.result).toContain("wifi_home_backup");
+    const bad = runAutomationTemplates({ action: "\u001Clist\u001C", lang: "en" });
+    expect(bad.ok).toBe(false);
+    expect(bad.result.startsWith("ERROR:")).toBe(true);
+    const detail = runAutomationTemplates({ action: "detail", id: "\u0085wifi_home_backup\u0085", lang: "en" });
+    expect(detail.ok).toBe(true);
+    expect(detail.result).toContain("wifi_home_backup");
+    const blankId = runAutomationTemplates({ action: "detail", id: "\u0085 \u0085", lang: "en" });
+    expect(blankId.ok).toBe(false);
+    expect(blankId.result).toContain("requires id");
+  });
+});

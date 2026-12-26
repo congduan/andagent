@@ -79,6 +79,7 @@ import com.dc.andagent.tools.INTENT_TOOLS
 import com.dc.andagent.tools.ScriptFsTool
 import com.dc.andagent.tools.CronTool
 import com.dc.andagent.tools.AutomationTemplatesTool
+import com.dc.andagent.tools.AutomationSetupTool
 import com.dc.andagent.tools.SqliteTool
 import com.dc.andagent.tools.KvTool
 import com.dc.andagent.tools.ModelProfile
@@ -608,6 +609,8 @@ class MainActivity : ComponentActivity() {
             "widget_save_and_pin" to WidgetSaveAndPinTool(appContext),
             // R119①: 感知自动化联动模板目录（只读，资产 automation/templates.json；不自动执行）。
             "automation_templates" to AutomationTemplatesTool(appContext),
+            // R119②: 联动模板配置（开关 + 占位符参数存 KV，不自动执行）。
+            "automation_template_config" to AutomationSetupTool(appContext),
             "mic_record" to MicRecordTool(appContext, permissionBroker),
             // R114: 音频效果链（EQ/Bass/Reverb/Virtualizer）、AudioFocus 抢占与让出、API 32 空间音频。
             "audio_effect" to AudioEffectTool(appContext),

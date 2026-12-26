@@ -1,5 +1,6 @@
 import templatesJson from "../../app/src/main/assets/automation/templates.json";
 import { currentLanguage } from "./i18n";
+import { trimWs } from "./trimWs";
 
 interface LocalizedText {
   zh: string;
@@ -48,10 +49,10 @@ const rawTemplates: RawTemplate[] = (templatesJson as unknown as { templates?: R
 export const AUTOMATION_TEMPLATE_IDS: string[] = rawTemplates.map((t) => t.id);
 
 function normalizeLang(raw: string | undefined, fallback: string): "zh" | "en" {
-  const value = (raw ?? "").trim().toLowerCase();
+  const value = trimWs(raw ?? "").toLowerCase();
   if (value.startsWith("zh")) return "zh";
   if (value.startsWith("en")) return "en";
-  return fallback.trim().toLowerCase().startsWith("en") ? "en" : "zh";
+  return trimWs(fallback).toLowerCase().startsWith("en") ? "en" : "zh";
 }
 
 function resolveLang(lang?: string): "zh" | "en" {
@@ -59,14 +60,14 @@ function resolveLang(lang?: string): "zh" | "en" {
 }
 
 function normalizeId(raw: string | null | undefined): string {
-  return (raw ?? "").trim().toLowerCase();
+  return trimWs(raw ?? "").toLowerCase();
 }
 
 function localize(value: LocalizedText | undefined, lang: "zh" | "en"): string {
   if (!value) return "";
   const primary = lang === "zh" ? value.zh : value.en;
   const fallback = lang === "zh" ? value.en : value.zh;
-  if (primary && primary.trim()) return primary;
+  if (primary && trimWs(primary)) return primary;
   return fallback ?? "";
 }
 
@@ -125,7 +126,7 @@ export function automationTemplateDetailJson(id: string | null | undefined, lang
   const l = resolveLang(lang);
   const rawId = typeof id === "string" ? id : "";
   const available = AUTOMATION_TEMPLATE_IDS.join(", ");
-  if (!rawId.trim()) {
+  if (!trimWs(rawId)) {
     return l === "en"
       ? `ERROR: action=detail requires id (available: ${available})`
       : `ERROR: action=detail 需要 id（可用：${available}）`;
@@ -143,7 +144,7 @@ export function automationTemplateDetailJson(id: string | null | undefined, lang
 export function runAutomationTemplates(args: unknown): { ok: boolean; result: string } {
   const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
   const rawAction = typeof a.action === "string" ? a.action : undefined;
-  const action = rawAction?.trim().toLowerCase() || "list";
+  const action = rawAction ? trimWs(rawAction).toLowerCase() || "list" : "list";
   const lang = typeof a.lang === "string" ? a.lang : undefined;
   const l = resolveLang(lang);
   if (action === "list") {
