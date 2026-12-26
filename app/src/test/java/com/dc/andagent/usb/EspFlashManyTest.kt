@@ -172,10 +172,8 @@ class EspFlashManyTest {
         assertTrue(r.warnings.isEmpty())
         // 无复位 SYNC 直接成功 → control 只出现末尾硬复位（DTR=F,RTS=T → DTR=F,RTS=F），无中途复位
         assertEquals(EspReset.hardReset().map { it.dtr to it.rts }, serial.controlCalls)
-        // ROM 模式仅在末尾发一次 FLASH_END(reboot=true)，两镜像之间不发 END
-        assertEquals(1, serial.flashEnds.size)
-        assertEquals(EspFlashCodec.hex(EspFlashCodec.flashEndParams(reboot = true)),
-            EspFlashCodec.hex(serial.flashEnds.single()))
+        // ROM 模式不依赖 FLASH_END 重启（esptool ROM 分支跳过 flash_finish），启动靠末尾硬复位
+        assertEquals(0, serial.flashEnds.size)
         // ROM 先 SPI_ATTACH + SPI_SET_PARAMS(16MB)
         assertEquals(listOf(EspCmd.SPI_ATTACH, EspCmd.SPI_SET_PARAMS),
             serial.ops.filter { it == EspCmd.SPI_ATTACH || it == EspCmd.SPI_SET_PARAMS })
@@ -220,6 +218,8 @@ class EspFlashManyTest {
             .flashMany(listOf(EspImageInput("lume.bin", 0x10000, espImage(1024))))
         assertEquals("usb_jtag", r.resetMode)
         assertEquals(EspReset.usbJtagSerialReset().map { it.dtr to it.rts }, serial.controlCalls.take(4))
+        // 收尾硬复位用 USB 变体（RTS 200ms/200ms，对照 esptool HardReset(uses_usb=True)）
+        assertEquals(EspReset.hardReset(usbJtag = true).map { it.dtr to it.rts }, serial.controlCalls.takeLast(2))
     }
 
     @Test fun autoFallsBackToSecondStrategyWhenFirstFails() {
@@ -250,10 +250,23 @@ class EspFlashManyTest {
         assertTrue(r.images.all { it.verified })
         assertFalse(serial.ops.contains(EspCmd.SPI_ATTACH))
         assertFalse(serial.ops.contains(EspCmd.SPI_SET_PARAMS))
-        // esptool/cmds.py:759-769：stub 每镜像 FLASH_END(false) + 末尾收尾 FLASH_END(true)
-        assertEquals(3, serial.flashEnds.size)
-        assertEquals(listOf(false, false, true).map { EspFlashCodec.hex(EspFlashCodec.flashEndParams(reboot = it)) },
+        // esptool/cmds.py:759-769：stub 每镜像 FLASH_END(false)，收尾不发 FLASH_END（由硬复位启动）
+        assertEquals(2, serial.flashEnds.size)
+        assertEquals(listOf(false, false).map { EspFlashCodec.hex(EspFlashCodec.flashEndParams(reboot = it)) },
             serial.flashEnds.map { EspFlashCodec.hex(it) })
+    }
+
+    @Test fun hardResetControlFailureAfterFlashIsWarningNotError() {
+        // 芯片复位时 USB 端点会断开：收尾控制线写入抛 IOException 不能把已成功的烧录判成失败。
+        val serial = ManyScriptedSerial()
+        val throwing = EspFlasher(
+            serial,
+            { _, _ -> throw java.io.IOException("USB control 0x22 失败: -1") },
+            { }, null, null, null,
+        )
+        val r = throwing.flashMany(listOf(EspImageInput("lume.bin", 0x10000, espImage(1024))))
+        assertTrue(r.images.single().verified)
+        assertTrue(r.warnings.any { it.contains("硬复位") })
     }
 
     @Test fun blockRetriesThreeTimesThenReportsImageAndBlock() {

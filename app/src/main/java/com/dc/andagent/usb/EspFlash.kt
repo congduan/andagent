@@ -296,6 +296,17 @@ object EspReset {
     )
 
     /**
+     * USB-Serial/JTAG 外设上的硬复位（RTS=EN）：对照 esptool/reset.py HardReset(uses_usb=True)——
+     * EN 低 200ms → 释放 → 留 200ms 让芯片出复位并重新枚举。100ms 短脉冲在该外设上不可靠
+     * （真机实测：烧录完成后板子停在下载模式没有自动启动，需手动按 RESET）。
+     */
+    fun hardReset(usbJtag: Boolean): List<Step> =
+        if (usbJtag) listOf(
+            Step(dtr = false, rts = true, sleepAfterMs = 200),
+            Step(dtr = false, rts = false, sleepAfterMs = 200),
+        ) else hardReset()
+
+    /**
      * USB-Serial-JTAG 复位（内部 USB 桥，C3/S3/C6/P4 等）：
      * 逐条对照 esptool/reset.py:124-142 USBJTAGSerialReset.reset() 与
      * lume-app/LumeUsbFlasher.kt:108-131 enterBootloader（忽略 Windows usbser.sys 的重复写控制线）：
@@ -535,7 +546,8 @@ class EspFlasher(
             }
         }
 
-        applyReset(EspReset.hardReset())
+        runCatching { applyReset(EspReset.hardReset(usbJtag = vidPid == USB_JTAG_VID_PID)) }
+            .onFailure { warning = listOfNotNull(warning, "硬复位控制线写入失败（设备可能已复位断开）").joinToString("；") }
         val elapsedMs = (System.nanoTime() - start) / 1_000_000
         return EspFlashResult(chip.name, chip.chipId, null, offset, data.size, numBlocks,
             expected, verified, elapsedMs, warning, effectiveBaud, source,
@@ -545,7 +557,7 @@ class EspFlasher(
     /**
      * 多镜像一次会话烧录（Lume 整包路径）：连接 → detectChip → [stub] → [CHANGE_BAUDRATE] →
      * ROM: SPI_ATTACH/SPI_SET_PARAMS → 逐镜像 FLASH_BEGIN/DATA(+stub FLASH_END)/MD5 →
-     * 收尾 FLASH_END(reboot=true) → 恢复波特率 → 硬复位。
+     * 恢复波特率 → 硬复位（USB-Serial/JTAG 200ms/200ms，其余 100ms）。
      *
      * 与现有 flash() 并行的独立流程，既有单镜像命令顺序与返回值语义完全不变。
      * 协议对齐 esptool 4.13（cmds.py:684-800：仅 stub 每镜像 flash_finish(reboot=False)，
@@ -691,14 +703,17 @@ class EspFlasher(
             }
         }
 
-        // 收尾：一次 FLASH_END(reboot=true) 退出下载模式，再硬复位保证新固件启动。
-        checkCommand(EspCmd.FLASH_END, EspFlashCodec.flashEndParams(reboot = true))
+        // 收尾：不依赖 FLASH_END 重启（esptool 的 ROM 分支不发、stub 只发每镜像 finish(reboot=False)）；
+        // 启动新固件统一靠硬复位拉 EN——USB-Serial/JTAG 用 200ms/200ms 变体，其余沿用 100ms。
         if (effectiveBaud != initialBaud) {
             initialBaud?.let { orig ->
                 if (runCatching { setBaud!!(orig) }.isFailure) warnings += "恢复原波特率失败"
             }
         }
-        applyReset(EspReset.hardReset())
+        // 硬复位会让芯片复位并断开 USB 端点：控制线写入失败属正常现象（芯片已在重启），记为 warning 不判失败。
+        runCatching {
+            applyReset(EspReset.hardReset(usbJtag = vidPid == USB_JTAG_VID_PID || appliedReset == "usb_jtag"))
+        }.onFailure { warnings += "硬复位控制线写入失败（设备可能已复位断开）：${it.message}" }
         return EspFlashManyResult(
             chip = chip.name,
             chipId = chip.chipId,
