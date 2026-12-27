@@ -204,6 +204,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
   usb_serial_write: { label: "写入串口", labelEn: "Write serial", icon: "plug" },
   usb_serial_close: { label: "关闭串口", labelEn: "Close serial", icon: "plug" },
   usb_serial_capture: { label: "抓取串口日志", labelEn: "Capture serial log", icon: "download" },
+  // R158: USB HID 键盘/小键盘输入读取（均非破坏性）。
+  usb_hid_list: { label: "HID 设备列表", labelEn: "USB HID list", icon: "plug" },
+  usb_hid_read: { label: "读取 HID 输入", labelEn: "Read HID input", icon: "keyboard" },
   // R123 ①: ESP32 烧录（icon 用现有取值；esp_flash 破坏性，触发确认闸）。
   esp_flash: { label: "ESP32 烧录", labelEn: "ESP32 flash", icon: "download", destructive: true },
   esp_monitor: { label: "ESP32 监视器", labelEn: "ESP32 monitor", icon: "monitor" },

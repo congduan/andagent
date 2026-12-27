@@ -251,6 +251,7 @@ import com.dc.andagent.tools.HARDWARE_STATUS_TOOLS
 import com.dc.andagent.tools.BtUsbExtTool
 import com.dc.andagent.tools.SerialTool
 import com.dc.andagent.tools.USB_SERIAL_TOOLS
+import com.dc.andagent.tools.UsbHidTool
 import com.dc.andagent.tools.EspFlashTool
 import com.dc.andagent.tools.ESP_FLASH_TOOLS
 import com.dc.andagent.tools.LumeFlashTool
@@ -809,6 +810,11 @@ class MainActivity : ComponentActivity() {
         // R122: 蓝牙 HID 设备模式（本机作键盘/鼠标注入到已配对目标，API 28+）。
         tools.putAll(BT_HID_TOOLS.associateWith { BtHidTool(appContext, it) })
         tools.putAll(USB_SERIAL_TOOLS.associateWith { SerialTool(appContext, it) })
+        // R158: USB HID 键盘/小键盘输入读取（枚举 HID 接口 + 时间窗读取输入报告）。
+        tools.putAll(listOf(
+            "usb_hid_list" to UsbHidTool(appContext, "usb_hid_list"),
+            "usb_hid_read" to UsbHidTool(appContext, "usb_hid_read"),
+        ))
         // R123 ①: ESP32 ROM bootloader 烧录（复用 USB_SERIAL_TOOLS 的已打开串口）。
         tools.putAll(ESP_FLASH_TOOLS.associateWith { EspFlashTool(appContext, it) })
         // R153: Lume 整包固件检测与 USB OTG 烧录（自行开设备，无需 usb_serial_open）。
