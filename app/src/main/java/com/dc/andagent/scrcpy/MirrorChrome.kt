@@ -36,4 +36,7 @@ object MirrorChrome {
 
     /** 可操控且非拖动模式时 badge 不再常驻，仅观看 / 拖动模式才浮出。 */
     fun badgeVisible(controlAvailable: Boolean, passthrough: Boolean): Boolean = !(controlAvailable && !passthrough)
+
+    /** 系统键与旋转等设备动作仅在可操控且非拖动模式可用（供工具条按钮置灰与点击 guard 共用）。 */
+    fun deviceActionEnabled(controlAvailable: Boolean, passthrough: Boolean): Boolean = controlAvailable && !passthrough
 }

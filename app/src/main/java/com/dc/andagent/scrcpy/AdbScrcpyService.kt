@@ -152,6 +152,8 @@ class AdbScrcpyService : Service() {
             if (token != generation || !holder.surface.isValid) return
             active = handle
             val session = handle.session
+            var videoW = session.width
+            var videoH = session.height
             mainHandler.post {
                 if (token == generation) window?.setControl(session.controlAvailable, session.width, session.height)
             }
@@ -172,16 +174,40 @@ class AdbScrcpyService : Service() {
             val info = MediaCodec.BufferInfo()
             while (token == generation && holder.surface.isValid) {
                 val packet = session.nextPacket()
-                if (packet.config) continue
-                var input = codec.dequeueInputBuffer(500_000)
+                if (packet.config) {
+                    // 旋转后服务器以新分辨率重启编码器，只重发 config 包（SPS/PPS），不重发 12B 头。
+                    // SPS 尺寸变化 → 重建解码器并回写浮窗（触控映射/letterbox 依赖新宽高）。
+                    val target = MirrorResize.target(videoW, videoH, packet.bytes) ?: continue
+                    val newCsd = AdbScrcpyToolSpec.findSpsPps(packet.bytes)!!
+                    val old = codec
+                    codec = null
+                    runCatching { old?.stop() }
+                    runCatching { old?.release() }
+                    val newFormat = MediaFormat.createVideoFormat("video/avc", target.width, target.height).apply {
+                        setByteBuffer("csd-0", ByteBuffer.wrap(newCsd.first))
+                        setByteBuffer("csd-1", ByteBuffer.wrap(newCsd.second))
+                    }
+                    val fresh = MediaCodec.createDecoderByType("video/avc")
+                    codec = fresh
+                    fresh.configure(newFormat, holder.surface, null, 0)
+                    fresh.start()
+                    videoW = target.width
+                    videoH = target.height
+                    mainHandler.post {
+                        if (token == generation) window?.setControl(session.controlAvailable, target.width, target.height)
+                    }
+                    continue
+                }
+                val activeCodec = codec ?: break
+                var input = activeCodec.dequeueInputBuffer(500_000)
                 while (input < 0 && token == generation) {
-                    drain(codec, info)
-                    input = codec.dequeueInputBuffer(500_000)
+                    drain(activeCodec, info)
+                    input = activeCodec.dequeueInputBuffer(500_000)
                 }
                 if (input < 0) break
-                codec.getInputBuffer(input)!!.apply { clear(); put(packet.bytes) }
-                codec.queueInputBuffer(input, 0, packet.bytes.size, packet.pts, 0)
-                if (drain(codec, info) && token == generation) mainHandler.post { if (token == generation) window?.showVideo() }
+                activeCodec.getInputBuffer(input)!!.apply { clear(); put(packet.bytes) }
+                activeCodec.queueInputBuffer(input, 0, packet.bytes.size, packet.pts, 0)
+                if (drain(activeCodec, info) && token == generation) mainHandler.post { if (token == generation) window?.showVideo() }
             }
         } catch (_: Exception) {
             // Socket EOF, decoder errors and server exits all offer manual reconnect.

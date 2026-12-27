@@ -134,9 +134,11 @@ class FloatingMirrorWindow(
     private val backButton = navButton("◀", "返回") { injectSystemKey(MirrorToolbar.KEY_BACK) }
     private val homeButton = navButton("●", "主页") { injectSystemKey(MirrorToolbar.KEY_HOME) }
     private val overviewButton = navButton("▦", "多任务") { injectSystemKey(MirrorToolbar.KEY_APP_SWITCH) }
-    // 画质组：右侧单独分组，切换后文案随之更新。
+    private val rotateButton = navButton("↻", "旋转屏幕") { injectRotate() }
+    // 画质组：右侧单独分组，切换后文案随之更新（两字紧凑标签，档位数字放 contentDescription）。
     private val qualityButton = TextView(context).apply {
         text = MirrorToolbar.qualityLabel(currentMaxSize)
+        contentDescription = MirrorToolbar.qualityDescription(currentMaxSize)
         setTextColor(OverlayChrome.TEXT)
         textSize = 11f
         gravity = Gravity.CENTER
@@ -144,7 +146,7 @@ class FloatingMirrorWindow(
         setPadding(dp(8), dp(4), dp(8), dp(4))
         setOnClickListener { onQualityClick() }
     }
-    private val systemButtons = listOf(backButton, homeButton, overviewButton)
+    private val systemButtons = listOf(backButton, homeButton, overviewButton, rotateButton)
 
     // 标题栏状态点：绿=已连接 / 黄=连接中 / 红=断开。
     private val statusDotDrawable = GradientDrawable().apply { shape = GradientDrawable.OVAL }
@@ -155,7 +157,7 @@ class FloatingMirrorWindow(
         gravity = Gravity.CENTER_VERTICAL
         isClickable = true
         background = OverlayChrome.roundedRect(context, OverlayChrome.TOOLBAR_BG, MirrorChrome.TOOLBAR_RADIUS_DP)
-        setPadding(dp(8), 0, dp(8), 0)
+        setPadding(dp(6), 0, dp(6), 0)
         visibility = View.GONE
     }
     // 导航组与画质组之间的 1dp 竖分隔线（30% 透明度）。
@@ -207,7 +209,7 @@ class FloatingMirrorWindow(
         }
         toolbarOverlay.addView(navGroup, LinearLayout.LayoutParams(-2, -2))
         toolbarOverlay.addView(groupDivider, LinearLayout.LayoutParams(dp(1), dp(20)).apply {
-            leftMargin = dp(6); rightMargin = dp(6)
+            leftMargin = dp(4); rightMargin = dp(4)
         })
         toolbarOverlay.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         toolbarOverlay.addView(qualityButton, LinearLayout.LayoutParams(-2, -2))
@@ -332,9 +334,9 @@ class FloatingMirrorWindow(
         toolbarOverlay.layoutParams = lp
     }
 
-    private fun systemKeysEnabled(): Boolean = controlAvailable && !passthrough
+    private fun systemKeysEnabled(): Boolean = MirrorChrome.deviceActionEnabled(controlAvailable, passthrough)
 
-    /** 系统键仅在可操控时点亮；仅观看 / 拖动模式置灰且点击无效。 */
+    /** 系统键与旋转仅在可操控时点亮；仅观看 / 拖动模式置灰且点击无效。 */
     private fun refreshToolbarState() {
         val enabled = systemKeysEnabled()
         for (b in systemButtons) {
@@ -348,12 +350,18 @@ class FloatingMirrorWindow(
         for (bytes in MirrorToolbar.systemKey(keycode)) onControl(bytes)
     }
 
+    private fun injectRotate() {
+        if (!MirrorChrome.deviceActionEnabled(controlAvailable, passthrough)) return
+        onControl(ScrcpyControl.rotateDevice())
+    }
+
     private fun onQualityClick() = onQualitySwitch(MirrorToolbar.nextQuality(currentMaxSize))
 
     /** service 接线：切换成功后回写当前档位，保持按钮文案与会话一致。 */
     fun setQuality(maxSize: Int) {
         currentMaxSize = maxSize
         qualityButton.text = MirrorToolbar.qualityLabel(maxSize)
+        qualityButton.contentDescription = MirrorToolbar.qualityDescription(maxSize)
     }
 
     private fun point(x: Float, y: Float): ScrcpyControl.Point? =

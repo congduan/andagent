@@ -32,4 +32,12 @@ class ScrcpyControlTest {
         assertNull(ScrcpyControl.mapPoint(10f, 50f, 240, 135, 1080, 1920))
         assertNull(ScrcpyControl.mapPoint(10f, 50f, 0, 135, 1080, 1920))
     }
+
+    @Test fun rotateDeviceIsSingleType11Byte() {
+        // scrcpy v2.7 控制协议 control_msg type 11（TYPE_ROTATE_DEVICE），无载荷：
+        // ControlMessageReader.read() 对无载荷类型走 ControlMessage.createEmpty(type)，只读 1 字节 type。
+        val m = ScrcpyControl.rotateDevice()
+        assertEquals(1, m.size)
+        assertEquals(11, m[0].toInt())
+    }
 }

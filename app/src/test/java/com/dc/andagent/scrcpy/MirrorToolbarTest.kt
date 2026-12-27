@@ -52,8 +52,27 @@ class MirrorToolbarTest {
     }
 
     @Test fun qualityLabelReflectsTier() {
-        assertEquals("标清 800", MirrorToolbar.qualityLabel(MirrorToolbar.QUALITY_SD))
-        assertEquals("高清 1200", MirrorToolbar.qualityLabel(MirrorToolbar.QUALITY_HD))
+        assertEquals("标清", MirrorToolbar.qualityLabel(MirrorToolbar.QUALITY_SD))
+        assertEquals("高清", MirrorToolbar.qualityLabel(MirrorToolbar.QUALITY_HD))
+    }
+
+    @Test fun qualityDescriptionKeepsNumbers() {
+        val sd = MirrorToolbar.qualityDescription(MirrorToolbar.QUALITY_SD)
+        val hd = MirrorToolbar.qualityDescription(MirrorToolbar.QUALITY_HD)
+        assertEquals("画质：标清 800，点击切换", sd)
+        assertEquals("画质：高清 1200，点击切换", hd)
+        assertTrue(sd.contains("800"))
+        assertTrue(hd.contains("1200"))
+    }
+
+    /** 宽度预算锁定：4 个 32dp 圆钮 + 两字画质标签 ≈ 187dp ≤ 196dp（240dp 窗宽减 44dp 缩放把手）。 */
+    @Test fun toolbarFitsOneRowWithinWidthBudget() {
+        val qualityTextDp = MirrorToolbar.QUALITY_LABEL_CHARS * MirrorToolbar.QUALITY_LABEL_CHAR_DP
+        assertEquals(22, qualityTextDp)
+        assertEquals(196, MirrorToolbar.toolbarAvailableWidthDp())
+        assertEquals(187, MirrorToolbar.toolbarRowWidthDp(4, qualityTextDp))
+        assertTrue(MirrorToolbar.toolbarFitsOneRow(4, qualityTextDp))
+        assertFalse("5 个按钮超宽", MirrorToolbar.toolbarFitsOneRow(5, qualityTextDp))
     }
 
     /** 工具条显隐状态机：折叠↔展开，箭头与浮窗额外高度同步切换。 */

@@ -50,4 +50,9 @@ object ScrcpyControl {
     fun keycode(action: Int, keycode: Int, repeat: Int = 0, metaState: Int = 0): ByteArray = buffer(14).apply {
         put(0); put(action.toByte()); putInt(keycode); putInt(repeat); putInt(metaState)
     }.array()
+
+    const val TYPE_ROTATE_DEVICE = 11
+
+    /** 横竖屏切换：scrcpy v2.7 控制协议 control_msg type 11，1 字节无载荷（ControlMessageReader.createEmpty 路径）。 */
+    fun rotateDevice(): ByteArray = byteArrayOf(TYPE_ROTATE_DEVICE.toByte())
 }

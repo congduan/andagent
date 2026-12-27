@@ -61,4 +61,12 @@ class MirrorChromeTest {
         assertTrue("仅观看+拖动：浮出", MirrorChrome.badgeVisible(controlAvailable = false, passthrough = true))
         assertTrue("拖动模式：浮出", MirrorChrome.badgeVisible(controlAvailable = true, passthrough = true))
     }
+
+    /** 系统键与旋转共用：仅可操控且非拖动模式可用。 */
+    @Test fun deviceActionEnabledTruthTable() {
+        assertFalse("仅观看", MirrorChrome.deviceActionEnabled(controlAvailable = false, passthrough = false))
+        assertFalse("仅观看+拖动", MirrorChrome.deviceActionEnabled(controlAvailable = false, passthrough = true))
+        assertFalse("拖动模式", MirrorChrome.deviceActionEnabled(controlAvailable = true, passthrough = true))
+        assertTrue("可操控", MirrorChrome.deviceActionEnabled(controlAvailable = true, passthrough = false))
+    }
 }
