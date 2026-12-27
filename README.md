@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.44.0` (versionCode 75), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.45.0` (versionCode 76), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -47,6 +47,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | Calls / location / recording / contacts / SMS | 8 | `phone_call`, `sms_send/read`, `location_get`, `mic_record`, `contacts_search`, `provider_query` |
 | Cellular signal / data quota | 8 | `cell_info` (RSRP/RSRQ/SS-RS* per SIM, LTE real bandwidth, NR bands), `cell_scan` (`requestNetworkScan`, needs a system permission — degrades honestly), `nr_bandwidth` (NR-ARFCN→MHz, FR1/FR2, SA/NSA), `data_policy` (Data Saver, `NetworkPolicyManager` probe, `NetworkStatsManager` usage, quota projection), `gnss_status` (GNSS satellite diagnostics, open sky + location switch required), `location_stream` (GPS/NETWORK track with distance & speed), `sim_subscription` (dual-SIM read-only; reports switchCapability=false honestly), `telephony_signal` (continuous dBm/level sampling, up to 100 samples) |
 | Bluetooth / Wi-Fi | 11 | `bt_scan/connect/toggle`, `wifi_connect/saved_list/forget/toggle`, `wifi_info` |
+| BLE tracker scan | 1 | `bt_tracker_scan` (read-only scan window; identifies public tracker-network broadcast signatures, no device connections) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
