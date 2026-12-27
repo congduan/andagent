@@ -114,6 +114,7 @@ import com.dc.andagent.tools.projectionStatusJson
 import com.dc.andagent.tools.ScreenRecordH264Tool
 import com.dc.andagent.tools.BtScanTool
 import com.dc.andagent.tools.TrackerScanTool
+import com.dc.andagent.tools.BleHealthTool
 import com.dc.andagent.tools.BtPairedListTool
 import com.dc.andagent.tools.BtConnectTool
 import com.dc.andagent.tools.WifiConnectTool
@@ -569,6 +570,7 @@ class MainActivity : ComponentActivity() {
             "apt_status" to TermuxTool(termuxEnv, "apt_status"),
             "bt_scan" to BtScanTool(appContext, permissionBroker),
             "bt_tracker_scan" to TrackerScanTool(appContext, permissionBroker),
+            "ble_health" to BleHealthTool(appContext, permissionBroker),
             "bt_paired_list" to BtPairedListTool(appContext, permissionBroker),
             "bt_connect" to btConnect,
             "wifi_connect" to WifiConnectTool(appContext),
