@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.46.0` (versionCode 77), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.47.0` (versionCode 78), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -49,6 +49,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | Bluetooth / Wi-Fi | 11 | `bt_scan/connect/toggle`, `wifi_connect/saved_list/forget/toggle`, `wifi_info` |
 | BLE tracker scan | 1 | `bt_tracker_scan` (read-only scan window; identifies public tracker-network broadcast signatures, no device connections) |
 | BLE health profiles | 1 | `ble_health` (Weight Scale 0x181D / Blood Pressure 0x1810 / Body Composition 0x181B GATT reads; writes only the CCCD subscription descriptor, SI-normalized measurements) |
+| USB HID input | 2 | `usb_hid_list` (enumerate HID interfaces and interrupt IN endpoints without opening devices), `usb_hid_read` (reads keyboard/numpad input reports with boot-protocol key decoding or raw report hex; sends HID class control requests and standard GET_DESCRIPTOR(Report), no output reports) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
