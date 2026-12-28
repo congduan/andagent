@@ -96,22 +96,14 @@ android {
         // 2026-11-08 实测纠正（主控 keytool 验证）：本机 ~/.android/debug.keystore
         // 就是 2009f47f（Oct 17 2026 生成）——与设备已装全部历史包一致，覆盖安装正常。
         // 本机签名链（2009f47f）优先；文件不存在（CI runner）时回退仓库内置
-        // andagent-dev.jks（R142c：CI 从建仓起就没绿过——keystore 缺失）。
-        // 仓库 jks（b2351aed）与设备签名链不一致，CI 编译验证产物不装机无影响。
+        // andagent-dev.jks。仓库 jks 已同一替换为该设备签名链（2009f47f），
+        // CI 发包与本地包指纹一致，覆盖安装不再签名冲突。
         create("dev") {
             val localPath = System.getProperty("user.home") + "/.android/debug.keystore"
-            if (file(localPath).isFile) {
-                storeFile = file(localPath)
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            } else {
-                // CI fallback: repo-bundled dev keystore (compile verification only)
-                storeFile = file("keystore/andagent-dev.jks")
-                storePassword = "andagent-dev"
-                keyAlias = "andagent"
-                keyPassword = "andagent-dev"
-            }
+            storeFile = if (file(localPath).isFile) file(localPath) else file("keystore/andagent-dev.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 
