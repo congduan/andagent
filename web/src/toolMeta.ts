@@ -292,6 +292,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   thermo_history: { label: "温湿度历史", labelEn: "Thermo history", icon: "bar-chart" },
   // R156: BLE 反跟踪扫描（只读工具，不标 destructive）。
   bt_tracker_scan: { label: "追踪器扫描", labelEn: "Tracker scan", icon: "antenna" },
+  // R160: BLE 环境传感器扫描（只读工具，不标 destructive）。
+  bt_env_scan: { label: "环境传感器扫描", labelEn: "Environment sensor scan", icon: "thermometer" },
   // R157: BLE 标准健康档案读取（只读工具，不标 destructive）。
   ble_health: { label: "健康档案读取", labelEn: "BLE health read", icon: "bluetooth" },
   // R159: BLE HID (HOGP) 遥控器按键读取（只读工具，不标 destructive）。

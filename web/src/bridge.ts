@@ -24,6 +24,8 @@ const LONG_TASK_TOOLS = new Set(["ssh_download", "ssh_upload", "ssh_exec", "sign
 LONG_TASK_TOOLS.add("ble_health");
 // R159: 扫描最多 15s + 订阅窗口最多 30s + 连接/发现 14s + 报告/描述符读取，须走长任务超时
 LONG_TASK_TOOLS.add("ble_hid_read");
+// R160: BLE 环境传感器扫描窗口最长 30s（+启动收尾），须走长任务超时
+LONG_TASK_TOOLS.add("bt_env_scan");
 // OPPO Watch S（Glyphix OS）：工具链下载 22MB、gx 构建（proot+qemu 模拟）与安装传输都可能超过默认 65s 预算。
 LONG_TASK_TOOLS.add("glyphix_toolchain");
 LONG_TASK_TOOLS.add("glyphix_build");
