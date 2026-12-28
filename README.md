@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.49.0` (versionCode 80), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.50.0` (versionCode 81), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -60,7 +60,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | SQLite | 8 | `db_create/exec/query/...`, `db_gui` |
 | Document generation | 3 | `docx_create`, `pptx_create`, `xlsx_create` |
 | Home-screen widgets | 2 | `widget_generate`, `widget_save_and_pin` |
-| NFC | 16 | `nfc_status/read/write_text/write_uri/write_raw/hce_status` (NDEF+HCE), `nfc_mf_dump`, `nfc_mf_write_block`, `nfc_ul_read`, `nfc_ul_write_page`, `nfc_keys_manage` (MIFARE Classic/Ultralight deep read-write), `nfc_iso_dep_info`, `nfc_iso_dep_transceive` (ISO-DEP APDUs: transit/access/DESFire/eMRTD, privacy-gated), `nfc_felica_info`, `nfc_felica_transceive`, `nfc_felica_read_blocks` (FeliCa: Suica/PASMO style cards) |
+| NFC | 17 | `nfc_status/read/write_text/write_uri/write_raw/hce_status` (NDEF+HCE), `nfc_mf_dump`, `nfc_mf_write_block`, `nfc_ul_read`, `nfc_ul_write_page`, `nfc_keys_manage` (MIFARE Classic/Ultralight deep read-write), `nfc_iso_dep_info`, `nfc_iso_dep_transceive` (ISO-DEP APDUs: transit/access/DESFire/eMRTD, privacy-gated), `nfc_felica_info`, `nfc_felica_transceive`, `nfc_felica_read_blocks` (FeliCa: Suica/PASMO style cards), `nfc_trigger` (NFC sticker shortcut trigger: binds a tag UID to a local preset prompt; sticker NDEF carries only name/id) |
 | Embedded web page in chat | 1 | `web_embed` |
 | ZIP archives | 5 | `zip_create/list/extract/add/test` |
 | Email (SMTP) | 3 | `email_send`, `email_verify`, `email_draft` |
