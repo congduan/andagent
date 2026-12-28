@@ -294,6 +294,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   bt_tracker_scan: { label: "追踪器扫描", labelEn: "Tracker scan", icon: "antenna" },
   // R157: BLE 标准健康档案读取（只读工具，不标 destructive）。
   ble_health: { label: "健康档案读取", labelEn: "BLE health read", icon: "bluetooth" },
+  // R159: BLE HID (HOGP) 遥控器按键读取（只读工具，不标 destructive）。
+  ble_hid_read: { label: "BLE 遥控器按键读取", labelEn: "BLE HID input read", icon: "keyboard" },
   // R118: PDF 输出 + 壁纸（wallpaper_set 在 Kotlin SystemApiTool.destructive=true，web 确认闸须覆盖）。
   pdf_generate: { label: "生成 PDF", labelEn: "Generate PDF", icon: "file-text" },
   pdf_from_images: { label: "图片转 PDF", labelEn: "Images to PDF", icon: "image" },
