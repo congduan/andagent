@@ -343,6 +343,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   transfer_history: { label: "互传记录", labelEn: "Transfer history", icon: "activity" },
   transfer_nfc_write: { label: "写入 NFC 配对标签", labelEn: "Write NFC pairing tag", icon: "wifi", destructive: true },
   transfer_nfc_read: { label: "读取 NFC 配对标签", labelEn: "Read NFC pairing tag", icon: "wifi" },
+  nfc_trigger: { label: "NFC 贴纸快捷指令", labelEn: "NFC sticker trigger", icon: "zap" },
 };
 
 export const TOOL_DESTRUCTIVE = new Set(

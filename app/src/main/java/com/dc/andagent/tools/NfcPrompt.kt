@@ -30,6 +30,7 @@ data class NfcRecordData(
     val typeHex: String = "",   // 其它类型记录的 type 字节摘要（大写 hex）
     val payloadSize: Int = 0,   // payload 字节数
     val mimeType: String? = null, // MIME 记录的类型（仅 TNF_MIME_MEDIA）
+    val mimePayload: String? = null, // R161: AndAgent 指令贴纸 MIME 的 UTF-8 payload 文本
 )
 
 enum class NfcRecordKind { TEXT, URI, OTHER }
@@ -170,13 +171,19 @@ private fun describeRecord(rec: NdefRecord): NfcRecordData {
             NfcRecordData(NfcRecordKind.TEXT, text = decodeTextRecord(rec.payload), payloadSize = rec.payload.size)
         wellKnown && rec.type.contentEquals(NdefRecord.RTD_URI) ->
             NfcRecordData(NfcRecordKind.URI, uri = decodeUriRecord(rec.payload), payloadSize = rec.payload.size)
-        else ->
+        else -> {
+            val mime = if (rec.tnf == NdefRecord.TNF_MIME_MEDIA) String(rec.type, Charsets.US_ASCII) else null
+            val mimePayload = if (mime == NfcTriggerRules.MIME && rec.payload.size <= NfcTriggerRules.MAX_STICKER_CHARS) {
+                runCatching { String(rec.payload, Charsets.UTF_8) }.getOrNull()
+            } else null
             NfcRecordData(
                 NfcRecordKind.OTHER,
                 typeHex = rec.type.toHexUpper(),
                 payloadSize = rec.payload.size,
-                mimeType = if (rec.tnf == NdefRecord.TNF_MIME_MEDIA) String(rec.type, Charsets.US_ASCII) else null,
+                mimeType = mime,
+                mimePayload = mimePayload,
             )
+        }
     }
 }
 
@@ -221,12 +228,67 @@ private fun decodeUriRecord(payload: ByteArray): String {
  * [cacheNfcTagFromIntent] 返回 false（intent 无 Tag 对象、根本没写缓存）时用不带 hint 的
  * 原 R145 文案；true 时带 hint。避免「只有 EXTRA_ID、没有 Tag」的 intent 谎报数据已缓存。
  */
-fun buildNfcPrompt(intent: Intent): String? {
+/** R161: 碰卡两段式路由结果（先纯决策，去重通过后再提交副作用）。 */
+sealed interface NfcTapRoute {
+    /** 已登记且启用的贴纸：去重通过后才提交（写碰卡缓存 + store.tap 记运行）。
+     *  只带 UID 不带提示词快照：提交时用 `tap()` 在锁内确认并计数的记录现拼，避免替换绑定的竞态。 */
+    data class Trigger(val uid: String) : NfcTapRoute
+    /** 其余情况（停用提示 / 未登记贴纸提示 / R145 原提示词）。prompt 可能为 null（无法注入）。 */
+    data class Legacy(val prompt: String?) : NfcTapRoute
+}
+
+/**
+ * R161: 纯路由判定。null = 不注入（非 NFC、已消费、无数据）。
+ * 除 Legacy 分支的碰卡缓存写入外不做其它副作用（不记运行、不改注册表）。
+ * 只有 intent 真的带 Tag 对象（[parcelTag] != null）且提供 [triggers] 时才查贴纸注册表，
+ * 避免仅伪造 EXTRA_ID 的 intent 触发自动执行。
+ */
+fun nfcTapRoute(intent: Intent, triggers: NfcTriggerStore? = null): NfcTapRoute? {
     if (intent.getBooleanExtra(NFC_CONSUMED_BY_READ_EXTRA, false)) return null
     val payload = extractNfcTag(intent) ?: return null
+    if (triggers != null && runCatching { parcelTag(intent) }.getOrNull() != null) {
+        val uid = NfcTriggerRules.normalizeUid(payload.idHex)
+        val trigger = uid?.let { u -> runCatching { triggers.get(u) }.getOrNull() }
+        if (trigger != null) {
+            if (!trigger.enabled) return NfcTapRoute.Legacy(NfcTriggerRules.disabledPrompt(trigger))
+            return NfcTapRoute.Trigger(trigger.uid)
+        }
+        val stickerRec = payload.records?.firstOrNull { it.mimeType == NfcTriggerRules.MIME }
+        if (stickerRec != null) {
+            return NfcTapRoute.Legacy(
+                NfcTriggerRules.unregisteredPrompt(
+                    NfcTriggerRules.parseSticker(stickerRec.mimePayload),
+                    uid,
+                ),
+            )
+        }
+    }
     val cached = cacheNfcTagFromIntent(intent, payload.idHex)
-    return describeNfcPayload(payload, cached)
+    return NfcTapRoute.Legacy(describeNfcPayload(payload, cached))
 }
+
+/** R161: 去重通过后提交副作用并返回最终提示词（null = 不注入）。 */
+fun commitNfcTap(intent: Intent, route: NfcTapRoute, triggers: NfcTriggerStore? = null): String? =
+    when (route) {
+        is NfcTapRoute.Legacy -> route.prompt
+        is NfcTapRoute.Trigger -> {
+            cacheNfcTagFromIntent(intent, route.uid)
+            val r = triggers?.tap(route.uid)
+            when (r?.kind) {
+                // 用 tap() 锁内确认并计数的记录现拼提示词（不信任路由阶段的快照）。
+                TapKind.RUN -> NfcTriggerRules.runPrompt(r!!.trigger!!)
+                TapKind.DISABLED -> NfcTriggerRules.disabledPrompt(r!!.trigger!!)
+                TapKind.UNREGISTERED -> NfcTriggerRules.unregisteredPrompt(null, route.uid)
+                TapKind.SAVE_FAILED -> NfcTriggerRules.saveFailedPrompt(r!!.trigger!!, r!!.saveError)
+                // 没有 store 时绝不执行（Trigger 路由正常由带 store 的 nfcTapRoute 产生）。
+                null -> NfcTriggerRules.unregisteredPrompt(null, route.uid)
+            }
+        }
+    }
+
+/** 兼容入口：route + commit（不走去重，仅供单测与旧调用）。 */
+fun buildNfcPrompt(intent: Intent, triggers: NfcTriggerStore? = null): String? =
+    nfcTapRoute(intent, triggers)?.let { commitNfcTap(intent, it, triggers) }
 
 /**
  * R145c: 碰卡瞬间在注入链路里占位并后台读卡缓存（begin 在 dispatch 线程同步执行，

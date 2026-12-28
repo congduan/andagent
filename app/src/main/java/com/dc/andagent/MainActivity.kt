@@ -11,7 +11,10 @@ import android.nfc.NfcAdapter
 import com.dc.andagent.tools.NfcApduTool
 import com.dc.andagent.tools.NfcSession
 import com.dc.andagent.tools.NfcTool
-import com.dc.andagent.tools.buildNfcPrompt
+import com.dc.andagent.tools.NfcTriggerStore
+import com.dc.andagent.tools.NfcTriggerTool
+import com.dc.andagent.tools.commitNfcTap
+import com.dc.andagent.tools.nfcTapRoute
 import com.dc.andagent.tools.nfcTagDedupKey
 import com.dc.andagent.tools.NfcTagDedup
 import com.dc.andagent.tools.IrTool
@@ -306,6 +309,8 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
     private lateinit var nfcSession: NfcSession
+    /** R161: NFC 贴纸快捷指令本机注册表（lazy：首次碰卡注入/工具调用前就绪，避免初始化时序 NPE）。 */
+    private val nfcTriggerStore by lazy { NfcTriggerStore(this) }
     /** R145: 碰一碰 NFC 注入去重（同 tag id 3 秒窗口内只注入一次）。 */
     private val nfcTagDedup = NfcTagDedup()
     private var embeddedDialog: Dialog? = null
@@ -541,6 +546,7 @@ class MainActivity : ComponentActivity() {
             "nfc_write_uri" to NfcTool(nfcSession, "nfc_write_uri"),
             "nfc_write_raw" to NfcTool(nfcSession, "nfc_write_raw"),
             "nfc_hce_status" to NfcTool(nfcSession, "nfc_hce_status"),
+            "nfc_trigger" to NfcTriggerTool(nfcSession, nfcTriggerStore),
             // R38: MIFARE Classic/Ultralight deep read-write (Android TagTechnology API).
             "nfc_mf_dump" to NfcMifareTool(nfcSession, appContext, "nfc_mf_dump"),
             "nfc_mf_write_block" to NfcMifareTool(nfcSession, appContext, "nfc_mf_write_block"),
@@ -1295,8 +1301,11 @@ class MainActivity : ComponentActivity() {
      */
     private fun injectNfcTagIfAny(intent: Intent?) {
         if (intent == null || !::bridge.isInitialized) return
-        val prompt = buildNfcPrompt(intent) ?: return
+        // R161: 两段式——先纯决策（不碰运行计数），确认有效且去重通过后再提交副作用，
+        // 避免被消费/非 NFC 事件占掉去重窗口，也避免贴着不动的连续 dispatch 多记 runCount。
+        val route = nfcTapRoute(intent, nfcTriggerStore) ?: return
         if (!nfcTagDedup.shouldInject(nfcTagDedupKey(intent))) return
+        val prompt = commitNfcTap(intent, route, nfcTriggerStore) ?: return
         bridge.queueDeeplink(
             Uri.parse("andagent://send?prompt=${Uri.encode(prompt)}&auto=1"),
         )
