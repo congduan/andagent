@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.48.0` (versionCode 79), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.49.0` (versionCode 80), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -50,6 +50,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | BLE tracker scan | 1 | `bt_tracker_scan` (read-only scan window; identifies public tracker-network broadcast signatures, no device connections) |
 | BLE health profiles | 1 | `ble_health` (Weight Scale 0x181D / Blood Pressure 0x1810 / Body Composition 0x181B GATT reads; writes only the CCCD subscription descriptor, SI-normalized measurements) |
 | BLE HID input | 1 | `ble_hid_read` (BLE HOGP remote/selfie-stick/keyboard input read: scans for HID service 0x1812 or connects by address, reads Report Map 0x2A4B / Report 0x2A4D (or Boot keyboard input 0x2A22), writes only the CCCD subscription descriptor, decodes keyboard/consumer/button fields from the report descriptor or returns raw report hex) |
+| BLE environment sensors | 1 | `bt_env_scan` (read-only BLE scan window decoding BTHome v2 service data 0xFCD2: temperature/humidity/pressure/CO2/TVOC/PM/light/voltage/current/power/energy/binary sensors/button events; no connections, no pairing, no GATT writes) |
 | USB HID input | 2 | `usb_hid_list` (enumerate HID interfaces and interrupt IN endpoints without opening devices), `usb_hid_read` (reads keyboard/numpad input reports with boot-protocol key decoding or raw report hex; sends HID class control requests and standard GET_DESCRIPTOR(Report), no output reports) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
