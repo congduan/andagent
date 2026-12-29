@@ -180,6 +180,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   file_list: { label: "列文件", labelEn: "List files", icon: "folder" },
   sensor_list: { label: "传感器列表", labelEn: "List sensors", icon: "compass" },
   sensor_read: { label: "读传感器", labelEn: "Read sensor", icon: "compass" },
+  sensor_probe: { label: "传感器探测", labelEn: "Sensor probe", icon: "compass" },
   // R84: 传感器与机身状态（与 Kotlin destructive 对齐：vibrate_waveform / audio_route）
   sensor_stream: { label: "高频传感器采样", labelEn: "High-rate sensor stream", icon: "compass" },
   sensor_batch: { label: "批量传感器采样", labelEn: "Batched sensor sampling", icon: "compass" },

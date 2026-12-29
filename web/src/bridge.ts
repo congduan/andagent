@@ -30,6 +30,8 @@ LONG_TASK_TOOLS.add("bt_env_scan");
 LONG_TASK_TOOLS.add("usb_power_meter");
 // R163: 采样窗口最长 10s（+ 接口/USB 枚举与 sysfs 读取），贴近默认 65s 预算，须走长任务超时
 LONG_TASK_TOOLS.add("usb_ethernet");
+// R164: action=metal 先建基线（最长 5s）再探测（最长 15s）两段串行采样，留裕度走长任务超时
+LONG_TASK_TOOLS.add("sensor_probe");
 // OPPO Watch S（Glyphix OS）：工具链下载 22MB、gx 构建（proot+qemu 模拟）与安装传输都可能超过默认 65s 预算。
 LONG_TASK_TOOLS.add("glyphix_toolchain");
 LONG_TASK_TOOLS.add("glyphix_build");
@@ -79,7 +81,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "",
   "## 能力总览（按用户意图选择工具）",
   "- 网络搜索：web_search（无需 key）/ web_read（读网页正文）；问时效性问题先用搜索。",
-  "- 设备状态：device_info / battery_detail / sensor_list / sensor_read / location_get / location_status / steps_today / steps_history / health_heart_rate / health_sleep / health_spo2 / health_weight / health_exercise / health_nutrition / health_weekly_report",
+  "- 设备状态：device_info / battery_detail / sensor_list / sensor_read / sensor_probe / location_get / location_status / steps_today / steps_history / health_heart_rate / health_sleep / health_spo2 / health_weight / health_exercise / health_nutrition / health_weekly_report",
   "- 文件与相册：storage_scan / album_stats / file_download / file_search / file_read / file_write / file_edit / file_list / file_pick / image_save / image_info / image_preview / image_edit / image_collage / open_folder",
   "- 日历与提醒：calendar_list / calendar_events / calendar_add / calendar_delete / alarm_set / timer_set",
   "- 通讯：phone_call / sms_send / clipboard_read / clipboard_write / clipboard_write_rich（HTML/URI/图片）/ clipboard_read_rich（全类型+预览）/ clipboard_clear / notify_send / contact 查询暂不支持",
@@ -137,7 +139,7 @@ export const DEFAULT_SYSTEM_PROMPT_EN = [
   "",
   "## Capabilities (choose tools based on user intent)",
   "- Web: web_search (no key required) / web_read (page text). Search first for time-sensitive questions.",
-  "- Device: device_info / battery_detail / sensor_list / sensor_read / location_get / location_status / steps_today / steps_history / health_heart_rate / health_sleep / health_spo2 / health_weight / health_exercise / health_nutrition / health_weekly_report",
+  "- Device: device_info / battery_detail / sensor_list / sensor_read / sensor_probe / location_get / location_status / steps_today / steps_history / health_heart_rate / health_sleep / health_spo2 / health_weight / health_exercise / health_nutrition / health_weekly_report",
   "- Files and photos: storage_scan / album_stats / file_download / file_search / file_read / file_write / file_edit / file_list / file_pick / image_save / image_info / image_preview / image_edit / image_collage / open_folder",
   "- Calendar and reminders: calendar_list / calendar_events / calendar_add / calendar_delete / alarm_set / timer_set",
   "- Communication: phone_call / sms_send / clipboard_read / clipboard_write / clipboard_write_rich (HTML/URI/image) / clipboard_read_rich (all types and previews) / clipboard_clear / notify_send. Contact lookup is not supported yet.",
