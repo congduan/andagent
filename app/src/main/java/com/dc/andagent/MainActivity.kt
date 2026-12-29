@@ -22,6 +22,7 @@ import com.dc.andagent.tools.IR_TOOLS
 import com.dc.andagent.tools.IR_CODE_TOOLS
 import com.dc.andagent.tools.IrCodeTool
 import com.dc.andagent.tools.NfcMifareAnalyzeTool
+import com.dc.andagent.tools.LightWatchTool
 import com.dc.andagent.tools.NfcMifareTool
 import com.dc.andagent.tools.WebEmbedTool
 import android.content.ClipboardManager
@@ -561,6 +562,7 @@ class MainActivity : ComponentActivity() {
             "nfc_ul_write_page" to NfcMifareTool(nfcSession, appContext, "nfc_ul_write_page"),
             "nfc_keys_manage" to NfcMifareTool(nfcSession, appContext, "nfc_keys_manage"),
             "nfc_mf_analyze" to NfcMifareAnalyzeTool(),
+            "light_watch" to LightWatchTool(appContext),
             // R115: ISO-DEP APDU passthrough (transit/access/DESFire/eMRTD) + FeliCa frames.
             "nfc_iso_dep_info" to NfcApduTool(nfcSession, "nfc_iso_dep_info"),
             "nfc_iso_dep_transceive" to NfcApduTool(nfcSession, "nfc_iso_dep_transceive"),

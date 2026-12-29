@@ -184,6 +184,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   sensor_probe: { label: "传感器探测", labelEn: "Sensor probe", icon: "compass" },
   gait_analyze: { label: "步态检测", labelEn: "Gait analysis", icon: "activity" },
   temp_curve: { label: "温度曲线", labelEn: "Temperature curve", icon: "thermometer" },
+  light_watch: { label: "环境光监测", labelEn: "Ambient light watch", icon: "zap" },
   // R84: 传感器与机身状态（与 Kotlin destructive 对齐：vibrate_waveform / audio_route）
   sensor_stream: { label: "高频传感器采样", labelEn: "High-rate sensor stream", icon: "compass" },
   sensor_batch: { label: "批量传感器采样", labelEn: "Batched sensor sampling", icon: "compass" },
