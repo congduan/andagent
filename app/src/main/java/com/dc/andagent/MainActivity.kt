@@ -120,6 +120,7 @@ import com.dc.andagent.tools.TrackerScanTool
 import com.dc.andagent.tools.BtEnvTool
 import com.dc.andagent.tools.UsbPowerMeterTool
 import com.dc.andagent.tools.UsbEthernetTool
+import com.dc.andagent.tools.UvcProbeTool
 import com.dc.andagent.tools.BleHealthTool
 import com.dc.andagent.tools.BleHidTool
 import com.dc.andagent.tools.BtPairedListTool
@@ -587,6 +588,7 @@ class MainActivity : ComponentActivity() {
             "bt_env_scan" to BtEnvTool(appContext, permissionBroker),
             "usb_power_meter" to UsbPowerMeterTool(appContext, permissionBroker),
             "usb_ethernet" to UsbEthernetTool(appContext),
+            "usb_uvc_probe" to UvcProbeTool(appContext),
             "ble_health" to BleHealthTool(appContext, permissionBroker),
             "ble_hid_read" to BleHidTool(appContext, permissionBroker),
             "bt_paired_list" to BtPairedListTool(appContext, permissionBroker),
