@@ -28,6 +28,8 @@ LONG_TASK_TOOLS.add("ble_hid_read");
 LONG_TASK_TOOLS.add("bt_env_scan");
 // R162: 经典蓝牙 SPP 连接最长 12s + 采样窗口最长 30s，贴近默认 65s 预算，须走长任务超时
 LONG_TASK_TOOLS.add("usb_power_meter");
+// R163: 采样窗口最长 10s（+ 接口/USB 枚举与 sysfs 读取），贴近默认 65s 预算，须走长任务超时
+LONG_TASK_TOOLS.add("usb_ethernet");
 // OPPO Watch S（Glyphix OS）：工具链下载 22MB、gx 构建（proot+qemu 模拟）与安装传输都可能超过默认 65s 预算。
 LONG_TASK_TOOLS.add("glyphix_toolchain");
 LONG_TASK_TOOLS.add("glyphix_build");

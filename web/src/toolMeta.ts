@@ -296,6 +296,8 @@ export const TOOL_META: Record<string, ToolMeta> = {
   bt_env_scan: { label: "环境传感器扫描", labelEn: "Environment sensor scan", icon: "thermometer" },
   // R162: RDTech UM24C/UM25C/UM34C USB 功率计读取（只读工具，不标 destructive）。
   usb_power_meter: { label: "USB 功率计", labelEn: "USB power meter", icon: "plug" },
+  // R163: USB 有线网卡与以太网连接观测（只读工具，不标 destructive）。
+  usb_ethernet: { label: "USB 有线网卡", labelEn: "USB Ethernet", icon: "plug" },
   // R157: BLE 标准健康档案读取（只读工具，不标 destructive）。
   ble_health: { label: "健康档案读取", labelEn: "BLE health read", icon: "bluetooth" },
   // R159: BLE HID (HOGP) 遥控器按键读取（只读工具，不标 destructive）。
