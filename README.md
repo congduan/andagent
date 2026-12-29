@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.53.0` (versionCode 84), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.54.0` (versionCode 85), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -56,6 +56,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | USB Ethernet (read-only) | 1 | `usb_ethernet` (read-only USB Ethernet adapter and Ethernet connection observation: lists USB NIC candidates classified by interface class/subclass/protocol and VID/PID with upstream GKI build notes, system Ethernet networks (Transport=Ethernet) with IP/DNS/MTU/bandwidth/metered/VPN, app-visible interface summaries with sysfs link speed and API 31+ TrafficStats byte counts, optional byte-rate sampling window; never opens/claims USB devices, never changes network settings, never captures packets, writes nothing) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
 | Sensor probe (level / metal detector) | 1 | `sensor_probe` (read-only, zero-permission: accelerometer spirit level — tilt/roll/pitch, normalized bubble offset, window direction-spread noise and verdict; magnetometer ferromagnetic disturbance probe — baseline vs. probe vector delta with peak/threshold/accuracy, verdict none/weak/strong; no calibration, not a real metal detector) |
+| Gait analysis | 1 | `gait_analyze` (read-only, zero-permission: accelerometer gait window — step count, cadence, step-interval stats/CV, per-step amplitude, motion std, regularity and verdict; peaks on acceleration magnitude vs. a ±400 ms local mean, 0.5 m/s² minimum amplitude, 250 ms refractory; no left/right foot, no medical gait analysis, not calibrated against the system step counter) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
 | Termux / shell | 4 | `termux_setup`, `shell_exec`, `pkg_install`, `apt_status` |
