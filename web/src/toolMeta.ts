@@ -57,6 +57,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   nfc_ul_read: { label: "Ultralight 读页", labelEn: "Read Ultralight page", icon: "wifi" },
   nfc_ul_write_page: { label: "Ultralight 写页", labelEn: "Write Ultralight page", icon: "wifi", destructive: true },
   nfc_keys_manage: { label: "NFC key 库", labelEn: "NFC key library", icon: "key" },
+  nfc_mf_analyze: { label: "MIFARE 镜像分析", labelEn: "Analyze MIFARE dump", icon: "wifi" },
   nfc_iso_dep_info: { label: "ISO-DEP 卡信息", labelEn: "ISO-DEP info", icon: "wifi" },
   nfc_iso_dep_transceive: { label: "APDU 透传", labelEn: "APDU transceive", icon: "wifi", destructive: true },
   nfc_felica_info: { label: "FeliCa 卡信息", labelEn: "FeliCa info", icon: "wifi" },
