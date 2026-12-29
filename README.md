@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.52.0` (versionCode 83), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.53.0` (versionCode 84), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -55,6 +55,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | USB power meter | 1 | `usb_power_meter` (RDTech UM24C/UM25C/UM34C over classic Bluetooth SPP: lists bonded devices with UM candidates, samples a read-only window by sending only the `0xF0` read command — no screen switches, no data-group clears, no setting changes, no pairing, no storage; UM34C frames are checksum-verified and bad frames dropped, UM24C/UM25C have no checksum) |
 | USB Ethernet (read-only) | 1 | `usb_ethernet` (read-only USB Ethernet adapter and Ethernet connection observation: lists USB NIC candidates classified by interface class/subclass/protocol and VID/PID with upstream GKI build notes, system Ethernet networks (Transport=Ethernet) with IP/DNS/MTU/bandwidth/metered/VPN, app-visible interface summaries with sysfs link speed and API 31+ TrafficStats byte counts, optional byte-rate sampling window; never opens/claims USB devices, never changes network settings, never captures packets, writes nothing) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
+| Sensor probe (level / metal detector) | 1 | `sensor_probe` (read-only, zero-permission: accelerometer spirit level — tilt/roll/pitch, normalized bubble offset, window direction-spread noise and verdict; magnetometer ferromagnetic disturbance probe — baseline vs. probe vector delta with peak/threshold/accuracy, verdict none/weak/strong; no calibration, not a real metal detector) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
 | Termux / shell | 4 | `termux_setup`, `shell_exec`, `pkg_install`, `apt_status` |
