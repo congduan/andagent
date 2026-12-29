@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.50.0` (versionCode 81), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.51.0` (versionCode 82), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -52,6 +52,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | BLE HID input | 1 | `ble_hid_read` (BLE HOGP remote/selfie-stick/keyboard input read: scans for HID service 0x1812 or connects by address, reads Report Map 0x2A4B / Report 0x2A4D (or Boot keyboard input 0x2A22), writes only the CCCD subscription descriptor, decodes keyboard/consumer/button fields from the report descriptor or returns raw report hex) |
 | BLE environment sensors | 1 | `bt_env_scan` (read-only BLE scan window decoding BTHome v2 service data 0xFCD2: temperature/humidity/pressure/CO2/TVOC/PM/light/voltage/current/power/energy/binary sensors/button events; no connections, no pairing, no GATT writes) |
 | USB HID input | 2 | `usb_hid_list` (enumerate HID interfaces and interrupt IN endpoints without opening devices), `usb_hid_read` (reads keyboard/numpad input reports with boot-protocol key decoding or raw report hex; sends HID class control requests and standard GET_DESCRIPTOR(Report), no output reports) |
+| USB power meter | 1 | `usb_power_meter` (RDTech UM24C/UM25C/UM34C over classic Bluetooth SPP: lists bonded devices with UM candidates, samples a read-only window by sending only the `0xF0` read command — no screen switches, no data-group clears, no setting changes, no pairing, no storage; UM34C frames are checksum-verified and bad frames dropped, UM24C/UM25C have no checksum) |
 | Local VPN (VpnService, no root) | 7 | `vpn_start/stop/status` (DNS-only tun, one system consent), `vpn_split` (per-app allow/deny list), `vpn_hosts` (hosts-level ad blocking, remote list import), `vpn_traffic` (per-app usage via `NetworkStatsManager`), `vpn_diag` (DNS log, blocked ranking, pcap export) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
