@@ -156,6 +156,7 @@ import com.dc.andagent.tools.SensorListTool
 import com.dc.andagent.tools.SensorReadTool
 import com.dc.andagent.tools.SensorProbeTool
 import com.dc.andagent.tools.GaitTool
+import com.dc.andagent.tools.TempCurveTool
 import com.dc.andagent.tools.DspTools
 import com.dc.andagent.tools.ArchiveTool
 import com.dc.andagent.tools.StepsHistoryTool
@@ -618,6 +619,7 @@ class MainActivity : ComponentActivity() {
             "sensor_read" to SensorReadTool(appContext),
             "sensor_probe" to SensorProbeTool(appContext),
             "gait_analyze" to GaitTool(appContext),
+            "temp_curve" to TempCurveTool(appContext),
             "audio_spectrum" to DspTools(appContext, permissionBroker, "audio_spectrum"),
             "audio_level" to DspTools(appContext, permissionBroker, "audio_level"),
             // R152e: 压缩格式补全（接口占位，见 ArchiveTools.kt）。
