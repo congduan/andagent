@@ -2,6 +2,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TOOL_NAMES } from "./agent";
+import {
+  extractTopLevelMapKeys,
+  matchDelimiter,
+  stripKotlinComments,
+} from "./kotlinSource";
 
 type KtFile = { path: string; text: string };
 
@@ -30,115 +35,6 @@ function collectKotlinFiles(dir: string): string[] {
     }
   }
   return out;
-}
-
-/**
- * 剥离 Kotlin 注释，保留字符串与字符字面量，避免 URL、注释里的字面量误命中。
- * - 普通字符串 `"..."`（含 `\\` 转义）、原始字符串 `"""..."""`（不处理转义）、字符 `'...'`
- * - 行注释 `// ...` 替换为空格并保留换行
- * - 块注释 `/* ... *\/` 支持嵌套，删除内容但保留换行
- */
-export function stripKotlinComments(text: string): string {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === '"' && text.startsWith('"""', i)) {
-      const end = text.indexOf('"""', i + 3);
-      if (end < 0) {
-        out += text.slice(i);
-        break;
-      }
-      out += text.slice(i, end + 3);
-      i = end + 3;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      let j = i + 1;
-      while (j < text.length) {
-        if (text[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (text[j] === quote) {
-          j++;
-          break;
-        }
-        j++;
-      }
-      out += text.slice(i, Math.min(j, text.length));
-      i = j;
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "/") {
-      let j = i + 2;
-      while (j < text.length && text[j] !== "\n") j++;
-      out += " ";
-      i = j;
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "*") {
-      let depth = 1;
-      let j = i + 2;
-      let newlines = "";
-      while (j < text.length && depth > 0) {
-        if (text[j] === "/" && text[j + 1] === "*") {
-          depth++;
-          j += 2;
-          continue;
-        }
-        if (text[j] === "*" && text[j + 1] === "/") {
-          depth--;
-          j += 2;
-          continue;
-        }
-        if (text[j] === "\n") newlines += "\n";
-        j++;
-      }
-      out += newlines;
-      i = j;
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
-}
-
-/** 返回 openIdx 处开括号对应的闭括号下标（跳过字符串/字符字面量）。 */
-function matchDelimiter(text: string, openIdx: number, open: string, close: string): number {
-  let depth = 0;
-  let i = openIdx;
-  let inString = false;
-  let inChar = false;
-  while (i < text.length) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === '"') inString = false;
-    } else if (inChar) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === "'") inChar = false;
-    } else if (ch === '"') {
-      inString = true;
-    } else if (ch === "'") {
-      inChar = true;
-    } else if (ch === open) {
-      depth++;
-    } else if (ch === close) {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
-  }
-  return -1;
 }
 
 const CONST_VAL_RE = /(?:const\s+)?val\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*String\s*)?=\s*"([a-z][a-z0-9_]*)"/g;
@@ -285,11 +181,7 @@ function extractRegisteredNames(ktFiles: KtFile[]): { registered: Set<string>; m
 
   const registered = new Set<string>();
   const addMapKeys = (scope: string): void => {
-    for (const m of scope.matchAll(
-      /"([a-z][a-z0-9_]{2,})"\s+to\s+[A-Za-z_][A-Za-z0-9_.]*(?:\s*\(|\s*\{|\s*,|\s*\))/g,
-    )) {
-      registered.add(m[1]);
-    }
+    for (const key of extractTopLevelMapKeys(scope)) registered.add(key);
   };
   // a. MainActivity 中 `tools.putAll(mapOf(...))` 的字面量映射键
   //    （含 "db_gui" to DbGuiTool { ... } 形式），以及 `tools.putAll(listOf("k" to Tool(), ...))`
@@ -519,5 +411,59 @@ describe("web ↔ Kotlin tool registration parity", () => {
       { path: "/repo/Other.kt", text: other },
     ]).registered;
     expect([...names].sort()).toEqual(["pair_one", "real_one"]);
+  });
+
+  it("块注释替换为空格并保留换行，val 与 const val 不粘连", () => {
+    for (const decl of ['val/**/KEY = "real_tool"', 'const val/**/KEY = "real_tool"']) {
+      const source = [
+        "class FakeMain {",
+        "  fun register() {",
+        "    tools[Holder.KEY] = RealTool()",
+        "  }",
+        "}",
+        `object Holder { ${decl} }`,
+      ].join("\n");
+      const stripped = stripKotlinComments(source);
+      expect(stripped).toContain("val KEY");
+      const names = extractRegisteredNames([
+        { path: "/repo/MainActivity.kt", text: stripped },
+      ]).registered;
+      expect([...names]).toEqual(["real_tool"]);
+    }
+
+    const multiline = stripKotlinComments("val a = 1 /* x\ny\nz */ val b = 2");
+    expect(multiline.split("\n").length).toBe(3);
+    expect(multiline).toContain("val a = 1  ");
+    expect(multiline).toContain("val b = 2");
+  });
+
+  it("mapOf/listOf 只解析顶层映射键，嵌套映射与 lambda 内键不计入", () => {
+    const source = [
+      "class FakeMain {",
+      "  fun register() {",
+      '    tools.putAll(mapOf("real_tool" to RealTool(mapOf("not_a_tool" to OtherTool()))))',
+      '    tools.putAll(mapOf("a_tool" to Atool({ mapOf("inner" to X()) })))',
+      '    tools.putAll(listOf("pair_tool" to PairTool(mapOf("list_inner" to X()))))',
+      "  }",
+      "}",
+    ].join("\n");
+    const names = extractRegisteredNames([
+      { path: "/repo/MainActivity.kt", text: source },
+    ]).registered;
+    expect([...names].sort()).toEqual(["a_tool", "pair_tool", "real_tool"]);
+  });
+
+  it("配对扫描支持原始字符串，括号不会提前闭合", () => {
+    const source = [
+      "class FakeMain {",
+      "  fun register() {",
+      '    tools.putAll(mapOf("first_tool" to RealTool("""a" ) """), "second_tool" to OtherTool()))',
+      "  }",
+      "}",
+    ].join("\n");
+    const names = extractRegisteredNames([
+      { path: "/repo/MainActivity.kt", text: source },
+    ]).registered;
+    expect([...names].sort()).toEqual(["first_tool", "second_tool"]);
   });
 });

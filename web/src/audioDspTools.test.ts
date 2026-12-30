@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXTRA_TOOL_DEFS } from "./extraTools";
+import { matchDelimiter, stripKotlinComments } from "./kotlinSource";
 import { TOOL_DESTRUCTIVE, TOOL_META } from "./toolMeta";
 
 type ToolDef = {
@@ -90,9 +91,10 @@ function kotlinStringLiterals(source: string): string {
  * 支持跨行 `+` 拼接，按 Kotlin 转义规则解码。
  */
 function kotlinConcatDescription(source: string, className: string): string {
-  const classIndex = source.indexOf(`class ${className}`);
+  const stripped = stripKotlinComments(source);
+  const classIndex = stripped.indexOf(`class ${className}`);
   expect(classIndex, `Kotlin 中找不到类 ${className}`).toBeGreaterThanOrEqual(0);
-  const tail = source.slice(classIndex);
+  const tail = stripped.slice(classIndex);
   const rhsMatch = tail.match(/override\s+val\s+description\s*=\s*([\s\S]*?)\n\s*override\s+val\s+parameters/);
   expect(rhsMatch, `${className} 的 description 未找到`).toBeTruthy();
   return kotlinStringLiterals(rhsMatch![1]);
@@ -100,82 +102,26 @@ function kotlinConcatDescription(source: string, className: string): string {
 
 /** 抽取 `when (name)` 中某个分支的字符串字面量拼接结果。 */
 function kotlinWhenBranchDescription(source: string, key: string): string {
-  const keyMatch = new RegExp(`"${key}"\\s*->`).exec(source);
+  const stripped = stripKotlinComments(source);
+  const keyMatch = new RegExp(`"${key}"\\s*->`).exec(stripped);
   expect(keyMatch, `Kotlin when 分支中找不到 ${key}`).toBeTruthy();
   const start = keyMatch!.index + keyMatch![0].length;
-  const rest = source.slice(start);
+  const rest = stripped.slice(start);
   const endMatch = rest.match(/\n\s*(?:"[a-z0-9_]+"|else)\s*->/);
   const branch = endMatch ? rest.slice(0, endMatch.index) : rest;
   return kotlinStringLiterals(branch);
 }
 
-/** 截取 Kotlin 类体：从 `class X` 后第一个 `{` 到与之配对的 `}`（跳过字符串/字符字面量）。 */
+/** 截取 Kotlin 类体：从 `class X` 后第一个 `{` 到与之配对的 `}`（跳过字符串/字符/原始字符串字面量）。 */
 function kotlinClassBody(source: string, className: string): string {
-  const classIndex = source.indexOf(`class ${className}`);
+  const stripped = stripKotlinComments(source);
+  const classIndex = stripped.indexOf(`class ${className}`);
   expect(classIndex, `Kotlin 中找不到类 ${className}`).toBeGreaterThanOrEqual(0);
-  const open = source.indexOf("{", classIndex);
+  const open = stripped.indexOf("{", classIndex);
   expect(open, `Kotlin 中找不到类 ${className} 的类体开始`).toBeGreaterThanOrEqual(0);
-  let depth = 0;
-  let inString = false;
-  let inChar = false;
-  for (let i = open; i < source.length; i++) {
-    const ch = source[i];
-    if (inString) {
-      if (ch === "\\") i++;
-      else if (ch === '"') inString = false;
-    } else if (inChar) {
-      if (ch === "\\") i++;
-      else if (ch === "'") inChar = false;
-    } else if (ch === '"') {
-      inString = true;
-    } else if (ch === "'") {
-      inChar = true;
-    } else if (ch === "{") {
-      depth++;
-    } else if (ch === "}") {
-      depth--;
-      if (depth === 0) return source.slice(open + 1, i);
-    }
-  }
-  throw new Error(`Kotlin 类 ${className} 的类体未闭合`);
-}
-
-/** 返回 openIdx 处开括号对应的闭括号下标（跳过字符串/字符/原始字符串字面量）。 */
-function matchDelimiter(text: string, openIdx: number, open: string, close: string): number {
-  let depth = 0;
-  let i = openIdx;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === '"' && text.startsWith('"""', i)) {
-      const end = text.indexOf('"""', i + 3);
-      i = end < 0 ? text.length : end + 3;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i++;
-      while (i < text.length) {
-        if (text[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (text[i] === quote) {
-          i++;
-          break;
-        }
-        i++;
-      }
-      continue;
-    }
-    if (ch === open) {
-      depth++;
-    } else if (ch === close) {
-      depth--;
-      if (depth === 0) return i;
-    }
-    i++;
-  }
-  return -1;
+  const close = matchDelimiter(stripped, open, "{", "}");
+  if (close < 0) throw new Error(`Kotlin 类 ${className} 的类体未闭合`);
+  return stripped.slice(open + 1, close);
 }
 
 type KotlinParamCtor = "intParam" | "strParam" | "boolParam";
@@ -354,6 +300,35 @@ describe("audio DSP tools alignment", () => {
 
     const webRequired: WebSchema = { ...web, required: ["alpha"] };
     expect(compareSchemaWithKotlin(webRequired, schema).join("\n")).toContain("required");
+  });
+
+  it("注释里的旧声明不参与 schema 与 description 抽取", () => {
+    const source = [
+      "class T : Tool {",
+      '  // override val parameters = schemaOf("alpha" to intParam("old"))',
+      '  override val parameters = schemaOf("beta" to strParam("new"), required = listOf("beta"))',
+      "}",
+    ].join("\n");
+    expect(() => extractKotlinSchema(source, "T")).toThrow(/无法识别/);
+    expect(() => extractKotlinSchema(source, "T")).toThrow(/required/);
+
+    const descSource = [
+      "class D : Tool {",
+      '  // override val description = "old"',
+      '  override val description = "new"',
+      "  override val parameters = schemaOf()",
+      "}",
+    ].join("\n");
+    expect(kotlinConcatDescription(descSource, "D")).toBe("new");
+
+    const whenSource = [
+      "fun f(name: String) = when (name) {",
+      '  // "alpha" -> "old"',
+      '  "alpha" -> "new"',
+      '  else -> "other"',
+      "}",
+    ].join("\n");
+    expect(kotlinWhenBranchDescription(whenSource, "alpha")).toBe("new");
   });
 
   it("description 与参数定义和 Kotlin 源码逐项关联", () => {
