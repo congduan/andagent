@@ -630,6 +630,7 @@ class MainActivity : ComponentActivity() {
             "sensor_list" to SensorListTool(appContext),
             "sensor_read" to SensorReadTool(appContext),
             "sensor_probe" to SensorProbeTool(appContext),
+            "sensor_info" to SensorInfoTool(appContext, "sensor_info"),
             "gait_analyze" to GaitTool(appContext),
             "temp_curve" to TempCurveTool(appContext),
             "audio_spectrum" to DspTools(appContext, permissionBroker, "audio_spectrum"),

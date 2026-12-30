@@ -182,6 +182,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   sensor_list: { label: "传感器列表", labelEn: "List sensors", icon: "compass" },
   sensor_read: { label: "读传感器", labelEn: "Read sensor", icon: "compass" },
   sensor_probe: { label: "传感器探测", labelEn: "Sensor probe", icon: "compass" },
+  sensor_info: { label: "指纹硬件信息", labelEn: "Fingerprint hardware", icon: "lock" },
   gait_analyze: { label: "步态检测", labelEn: "Gait analysis", icon: "activity" },
   temp_curve: { label: "温度曲线", labelEn: "Temperature curve", icon: "thermometer" },
   light_watch: { label: "环境光监测", labelEn: "Ambient light watch", icon: "zap" },
@@ -197,6 +198,10 @@ export const TOOL_META: Record<string, ToolMeta> = {
   vibrate_waveform: { label: "波形触感", labelEn: "Waveform haptics", icon: "vibrate", destructive: true },
   audio_record_ex: { label: "参数化录音", labelEn: "Parametric recording", icon: "mic" },
   audio_route: { label: "音频路由", labelEn: "Audio route", icon: "volume", destructive: true },
+  audio_spectrum: { label: "音频频谱分析", labelEn: "Audio spectrum", icon: "activity" },
+  audio_level: { label: "噪声水平", labelEn: "Noise level", icon: "volume" },
+  system_audio_record: { label: "系统内录", labelEn: "System audio record", icon: "mic" },
+  system_audio_record_stop: { label: "停止系统内录", labelEn: "Stop system audio record", icon: "stop" },
   // R114: 音频效果链 / 音频焦点 / 空间音频（与 Kotlin destructive 对齐：三者均可改变设备音频行为）
   audio_effect: { label: "音频效果链", labelEn: "Audio effect chain", icon: "music", destructive: true },
   audio_focus: { label: "音频焦点", labelEn: "Audio focus", icon: "volume", destructive: true },
