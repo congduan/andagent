@@ -4,7 +4,7 @@
 
 AndAgent 是运行在 Android 设备上的开源 AI 助手。对话可直接调用设备功能，包括文件、相册、日历、蓝牙、Wi-Fi、传感器、NFC、屏幕、Shell、数据库和脚本；结果在聊天流中以图表、图片、表格、音视频等卡片展示。
 
-版本：**0.61.0**（versionCode 92），包名 `com.dc.andagent`。项目采用 [Apache-2.0](LICENSE) 协议，三方组件见 [开源组件声明](THIRD-PARTY-NOTICES.md)。
+版本：**0.62.0**（versionCode 93），包名 `com.dc.andagent`。项目采用 [Apache-2.0](LICENSE) 协议，三方组件见 [开源组件声明](THIRD-PARTY-NOTICES.md)。
 
 ## 截图
 
@@ -24,6 +24,7 @@ AndAgent 是运行在 Android 设备上的开源 AI 助手。对话可直接调�
 - React + assistant-ui + pi-ai 前端嵌入 APK；Kotlin 原生层执行工具、权限管理和 LLM 网络代理。
 - 支持 OpenAI 兼容接口，自带 QuickJS 脚本、SQLite 浏览器、ADB 真机运维和内嵌 Termux 用户空间。
 - LiveLoop 持续任务、分层记忆、定时任务、相机浮窗、MIFARE/NFC、OTG、语音录入与屏幕捕获。
+- 音频分析与系统内录：`audio_spectrum` 录环境音做 FFT 频谱（主频/top 峰值 Hz，判断蜂鸣器与电机异响）、`audio_level` 测环境噪声水平（峰值/RMS dBFS 与分档判定）、`system_audio_record` / `system_audio_record_stop` 录手机内部播放声音（Android 10+，需系统投屏授权，DRM 保护或声明禁止内录的应用只录到静音）；这 4 个工具与指纹硬件信息 `sensor_info` 现已对模型可见。
 - 本地 VPN（VpnService，纯应用权限、无需 root）：tun 只接管 DNS，因此不影响正常上网；提供 hosts 级广告拦截、按应用分流、全机分应用流量统计与 DNS 抓包（pcap 可拖进 Wireshark），工具族 `vpn_start/stop/status/traffic/split/hosts/diag`。
 - 相机全能力：手动 ISO/快门/曝光补偿/对焦、超广角/长焦/微距物理镜头切换与光学变焦比、RAW(DNG)、DEPTH16 深度图与 PLY 点云、ImageAnalysis 连续帧分析（亮度/运动/条码/抽帧）、厂商相机扩展（夜景/HDR/人像虚化）。
 - 设置里可切换跟随系统、中文、English；v1 覆盖框架主要文案，工具专属文案继续完善。

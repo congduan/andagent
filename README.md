@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.61.0` (versionCode 92), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.62.0` (versionCode 93), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -45,6 +45,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | Files / media store / image editing | 28 | `file_list/read/write/search/download`, `file_copy/move/delete`, `album_photos`, `image_edit/preview/collage`, `saf_tree_*`, `storage_scan` |
 | Calendar / alarms / timers / cron | 14 | `calendar_list/events/add/delete`, `alarm_set`, `timer_set`, `countdown`, `cron_create/list/toggle/delete/run_now` |
 | Calls / location / recording / contacts / SMS | 8 | `phone_call`, `sms_send/read`, `location_get`, `mic_record`, `contacts_search`, `provider_query` |
+| Audio analysis / system playback capture | 4 | `audio_spectrum` (16 kHz mono FFT peaks: dominant/top-8 Hz for buzzers and motor noise, 500..10000 ms), `audio_level` (peak/RMS dBFS noise verdict, 200..5000 ms), `system_audio_record` / `system_audio_record_stop` (Android 10+ AudioPlaybackCapture + MediaProjection, 44.1 kHz stereo PCM16 → WAV or AAC-LC 128 kbps M4A, optional single-app filter, DRM/opted-out apps capture as silence) |
 | Cellular signal / data quota | 8 | `cell_info` (RSRP/RSRQ/SS-RS* per SIM, LTE real bandwidth, NR bands), `cell_scan` (`requestNetworkScan`, needs a system permission — degrades honestly), `nr_bandwidth` (NR-ARFCN→MHz, FR1/FR2, SA/NSA), `data_policy` (Data Saver, `NetworkPolicyManager` probe, `NetworkStatsManager` usage, quota projection), `gnss_status` (GNSS satellite diagnostics, open sky + location switch required), `location_stream` (GPS/NETWORK track with distance & speed), `sim_subscription` (dual-SIM read-only; reports switchCapability=false honestly), `telephony_signal` (continuous dBm/level sampling, up to 100 samples) |
 | Bluetooth / Wi-Fi | 11 | `bt_scan/connect/toggle`, `wifi_connect/saved_list/forget/toggle`, `wifi_info` |
 | BLE tracker scan | 1 | `bt_tracker_scan` (read-only scan window; identifies public tracker-network broadcast signatures, no device connections) |
