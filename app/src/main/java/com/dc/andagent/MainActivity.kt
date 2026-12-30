@@ -23,6 +23,7 @@ import com.dc.andagent.tools.IR_CODE_TOOLS
 import com.dc.andagent.tools.IrCodeTool
 import com.dc.andagent.tools.NfcMifareAnalyzeTool
 import com.dc.andagent.tools.LightWatchTool
+import com.dc.andagent.tools.HceDemoTool
 import com.dc.andagent.tools.NfcMifareTool
 import com.dc.andagent.tools.WebEmbedTool
 import android.content.ClipboardManager
@@ -554,6 +555,7 @@ class MainActivity : ComponentActivity() {
             "nfc_write_uri" to NfcTool(nfcSession, "nfc_write_uri"),
             "nfc_write_raw" to NfcTool(nfcSession, "nfc_write_raw"),
             "nfc_hce_status" to NfcTool(nfcSession, "nfc_hce_status"),
+            "hce_demo" to HceDemoTool(appContext),
             "nfc_trigger" to NfcTriggerTool(nfcSession, nfcTriggerStore),
             // R38: MIFARE Classic/Ultralight deep read-write (Android TagTechnology API).
             "nfc_mf_dump" to NfcMifareTool(nfcSession, appContext, "nfc_mf_dump"),
