@@ -31,6 +31,9 @@ jobs:
       - name: Unit tests
         working-directory: web
         run: pnpm test
+      - name: Website tool catalog in sync
+        working-directory: web
+        run: pnpm run site:tools:check
       - name: Build web bundles (web + dbgui)
         working-directory: web
         env:

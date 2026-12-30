@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "node scripts/build-pi.mjs && tsc --noEmit && vite build && vite build --config vite.dbgui.config.ts && cp node_modules/sql.js/dist/sql-wasm.wasm ../app/src/main/assets/dbgui/sql-wasm.wasm",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "site:tools": "node scripts/build-site-tools.mjs",
+    "site:tools:check": "node scripts/build-site-tools.mjs --check"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",
