@@ -2,13 +2,17 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url));
-const REPO_ROOT = resolve(SCRIPT_DIR, "../..");
-const WEBSITE_DIR = join(REPO_ROOT, "website");
-const AGENT_ENTRY = resolve(SCRIPT_DIR, "../src/agent.ts");
+function scriptDir() {
+  return fileURLToPath(new URL(".", import.meta.url));
+}
+function websiteDir() {
+  return join(resolve(scriptDir(), "../.."), "website");
+}
+function agentEntry() {
+  return resolve(scriptDir(), "../src/agent.ts");
+}
 
 const GROUPS = [
   { id: "system", en: "System & apps", zh: "系统与应用" },
@@ -79,12 +83,13 @@ function escapeHtml(text) {
 }
 
 async function loadToolNames() {
+  const { build } = await import("esbuild");
   const tempDir = mkdtempSync(join(tmpdir(), "andagent-tools-"));
   try {
     const bundlePath = join(tempDir, "agent.cjs");
     const runnerPath = join(tempDir, "runner.cjs");
     await build({
-      entryPoints: [AGENT_ENTRY],
+      entryPoints: [agentEntry()],
       bundle: true,
       platform: "node",
       format: "cjs",
@@ -167,18 +172,71 @@ function groupToolNames(names) {
   return grouped;
 }
 
-function renderToolsPage(html, total, grouped) {
+export const COUNT_TEMPLATES = {
+  T1: 'data-count-target="{n}">{n} tools',
+  T2: "with {n} native tools and your choice",
+  T3: "<span>{n} native tools</span>",
+  T4: 'data-en="{n} native tools" data-zh="{n} 个原生工具">{n} native tools',
+  T5: 'data-en="Search all {n} tools →" data-zh="搜索全部 {n} 个工具 →">Search all {n} tools →',
+  T6: 'data-en="{n} tools. What can you make them do?" data-zh="{n} 个工具，能玩出什么？">{n} tools. What can you make them do?',
+  T7: "Showing {n} of {n} tools",
+};
+
+// 每页应用并校验的最低模板出现次数；与真实页面文案对账。
+export const PAGE_COUNT_TEMPLATES = {
+  "index.html": { T1: 1, T2: 1, T3: 1, T4: 1, T5: 1 },
+  "guide.html": { T2: 1 },
+  "tools.html": { T2: 1, T7: 1 },
+  "playbook.html": { T2: 1, T6: 1 },
+  "scenarios.html": {},
+  "faq.html": { T2: 1 },
+  "404.html": { T2: 1 },
+};
+
+const TOOL_CATALOG_START = "<!-- tool-catalog:start -->";
+const TOOL_CATALOG_END = "<!-- tool-catalog:end -->";
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function templateRegExp(template) {
+  return new RegExp(template.split("{n}").map(escapeRegExp).join("(\\d+)"), "g");
+}
+
+function locateMarker(html, page, marker) {
+  const first = html.indexOf(marker);
+  if (first < 0) throw new Error(`${page}: ${marker} marker not found`);
+  if (html.indexOf(marker, first + marker.length) >= 0) {
+    throw new Error(`${page}: ${marker} marker appears more than once`);
+  }
+  return first;
+}
+
+export function applyCountTemplates(html, total) {
+  let out = html;
+  for (const template of Object.values(COUNT_TEMPLATES)) {
+    const replacement = template.replaceAll("{n}", String(total));
+    out = out.replace(templateRegExp(template), replacement);
+  }
+  return out;
+}
+
+export function renderToolsPage(html, total, grouped) {
+  const startIndex = locateMarker(html, "tools.html", TOOL_CATALOG_START);
+  const endIndex = locateMarker(html, "tools.html", TOOL_CATALOG_END);
+  if (endIndex < startIndex) {
+    throw new Error(
+      "tools.html: <!-- tool-catalog:start --> marker must appear before <!-- tool-catalog:end -->",
+    );
+  }
+
   const hero = `<section class="page-hero container"><p class="eyebrow">TOOL CATALOG</p><h1 data-en="${total} tools. One conversation." data-zh="${total} 个工具，一段对话。">${total} tools. One conversation.</h1><p data-en="Names are taken from the current Kotlin registry and bundled API tool definitions. Availability depends on device, Android permissions and optional integrations." data-zh="名称来自当前 Kotlin 注册表和内置 API 工具定义。具体可用性取决于设备、Android 权限及可选集成。">Names are taken from the current Kotlin registry and bundled API tool definitions. Availability depends on device, Android permissions and optional integrations.</p></section>`;
   const heroRe = /<section class="page-hero container">.*?<\/section>/;
   if (!heroRe.test(html)) throw new Error("tools.html: hero section not found");
-  let out = html.replace(heroRe, hero);
 
   const countRe = /<span class="count" data-search-count aria-live="polite">[^<]*<\/span>/;
-  if (!countRe.test(out)) throw new Error("tools.html: search count element not found");
-  out = out.replace(
-    countRe,
-    `<span class="count" data-search-count aria-live="polite">Showing ${total} of ${total} tools</span>`,
-  );
+  if (!countRe.test(html)) throw new Error("tools.html: search count element not found");
 
   const groupSections = GROUPS.map((group) => {
     const list = grouped.get(group.id);
@@ -193,23 +251,52 @@ function renderToolsPage(html, total, grouped) {
     return `<section class="tool-group"><h2><span data-en="${en}" data-zh="${zh}">${en}</span><small>${list.length}</small></h2><table class="tool-table" aria-label="${en} tools"><tbody>${rows}</tbody></table></section>`;
   }).join("");
 
-  const firstGroup = out.indexOf('<section class="tool-group"');
-  const tailMarker = "</div></main>";
-  const tailIndex = out.lastIndexOf(tailMarker);
-  if (firstGroup < 0 || tailIndex < 0 || tailIndex < firstGroup) {
-    throw new Error("tools.html: tool group container not found");
-  }
-  return out.slice(0, firstGroup) + groupSections + out.slice(tailIndex);
+  let out =
+    html.slice(0, startIndex + TOOL_CATALOG_START.length) +
+    `\n${groupSections}\n` +
+    html.slice(endIndex);
+
+  out = out.replace(heroRe, hero);
+  out = out.replace(
+    countRe,
+    `<span class="count" data-search-count aria-live="polite">Showing ${total} of ${total} tools</span>`,
+  );
+  return out;
 }
 
-function syncToolCounts(html, total) {
-  return html
-    .replace(/Showing \d+ of \d+ tools/g, `Showing ${total} of ${total} tools`)
-    .replace(/data-count-target="\d+"/g, `data-count-target="${total}"`)
-    .replace(/\b\d{2,4}\s+native tools\b/g, `${total} native tools`)
-    .replace(/\b\d{2,4}\s+tools\b/g, `${total} tools`)
-    .replace(/\d{2,4}\s*个原生工具/g, `${total} 个原生工具`)
-    .replace(/\d{2,4}\s*个工具/g, `${total} 个工具`);
+function assertTemplateMinimums(page, html) {
+  const required = PAGE_COUNT_TEMPLATES[page] ?? {};
+  for (const [id, minimum] of Object.entries(required)) {
+    const template = COUNT_TEMPLATES[id];
+    if (!template) throw new Error(`${page}: unknown count template ${id}`);
+    const found = [...html.matchAll(templateRegExp(template))].length;
+    if (found < minimum) {
+      throw new Error(`${page}: expected at least ${minimum} occurrence(s) of ${id} (${template}), found ${found}`);
+    }
+  }
+}
+
+const COUNT_SCAN_RE = /(?<!\d)(\d+)\s*(?:native tools\b|tools\b|个原生工具|个工具)/g;
+const DATA_COUNT_TARGET_RE = /data-count-target="(\d+)"/g;
+
+function assertNoUncoveredCounts(page, html, total) {
+  for (const match of html.matchAll(COUNT_SCAN_RE)) {
+    if (Number(match[1]) !== total) {
+      throw new Error(`${page}: uncovered tool count "${match[0]}" (expected ${total})`);
+    }
+  }
+  for (const match of html.matchAll(DATA_COUNT_TARGET_RE)) {
+    if (Number(match[1]) !== total) {
+      throw new Error(`${page}: uncovered data-count-target "${match[0]}" (expected ${total})`);
+    }
+  }
+}
+
+export function syncToolCounts(page, html, total) {
+  assertTemplateMinimums(page, html);
+  const out = applyCountTemplates(html, total);
+  assertNoUncoveredCounts(page, out, total);
+  return out;
 }
 
 function stripHeroNoteVersion(html) {
@@ -236,7 +323,7 @@ async function main() {
 
   const expected = new Map();
   for (const page of PAGES) {
-    const filePath = join(WEBSITE_DIR, page);
+    const filePath = join(websiteDir(), page);
     let html = readFileSync(filePath, "utf8");
     if (page === "tools.html") {
       html = renderToolsPage(html, total, grouped);
@@ -244,7 +331,7 @@ async function main() {
     if (page === "index.html") {
       html = stripHeroNoteVersion(html);
     }
-    html = syncToolCounts(html, total);
+    html = syncToolCounts(page, html, total);
     const versionMatch = html.match(VERSION_RE);
     if (versionMatch) {
       throw new Error(`${page}: version string still present: ${versionMatch[0]}`);
@@ -254,7 +341,7 @@ async function main() {
 
   let diffs = 0;
   for (const page of PAGES) {
-    const filePath = join(WEBSITE_DIR, page);
+    const filePath = join(websiteDir(), page);
     const current = readFileSync(filePath, "utf8");
     const next = expected.get(page);
     if (current === next) continue;
@@ -283,4 +370,6 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  await main();
+}
