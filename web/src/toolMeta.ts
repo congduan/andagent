@@ -311,6 +311,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // R163: USB 有线网卡与以太网连接观测（只读工具，不标 destructive）。
   usb_ethernet: { label: "USB 有线网卡", labelEn: "USB Ethernet", icon: "plug" },
   usb_uvc_probe: { label: "UVC 摄像头探测", labelEn: "USB UVC probe", icon: "camera" },
+  usb_uvc_capture: { label: "UVC 摄像头拍照", labelEn: "USB UVC capture", icon: "camera" },
   // USB 温湿度计（TEMPer HID 读取，只读工具，不标 destructive）。
   usb_env_sensor: { label: "USB 温湿度计", labelEn: "USB temp/humidity sensor", icon: "thermometer" },
   // R157: BLE 标准健康档案读取（只读工具，不标 destructive）。
