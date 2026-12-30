@@ -9,7 +9,7 @@ An on-device AI assistant for Android. It calls device capabilities directly fro
 - **Frontend**: `web/` — React 19 + `@assistant-ui/react` + `@mariozechner/pi-ai`, bundled with Vite and shipped inside the APK for offline use.
 - **Native layer**: `app/` — a Kotlin full-screen WebView shell, the tool registry, and permission / system-API bridging.
 - **Model**: any OpenAI-compatible endpoint. Requests are proxied through native OkHttp (to bypass WebView CORS) and streamed back over SSE; a single turn allows up to 200 tool rounds.
-- **Version**: `0.57.0` (versionCode 88), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
+- **Version**: `0.58.0` (versionCode 89), `applicationId = com.dc.andagent`. `app/build.gradle.kts` is authoritative.
 
 ## Screenshots
 
@@ -59,6 +59,7 @@ The WebView loads `https://appassets.androidplatform.net/assets/web/index.html` 
 | Sensor probe (level / metal detector) | 1 | `sensor_probe` (read-only, zero-permission: accelerometer spirit level — tilt/roll/pitch, normalized bubble offset, window direction-spread noise and verdict; magnetometer ferromagnetic disturbance probe — baseline vs. probe vector delta with peak/threshold/accuracy, verdict none/weak/strong; no calibration, not a real metal detector) |
 | Gait analysis | 1 | `gait_analyze` (read-only, zero-permission: accelerometer gait window — step count, cadence, step-interval stats/CV, per-step amplitude, motion std, regularity and verdict; peaks on acceleration magnitude vs. a ±400 ms local mean, 0.5 m/s² minimum amplitude, 250 ms refractory; no left/right foot, no medical gait analysis, not calibrated against the system step counter) |
 | Temperature curve | 1 | `temp_curve` (read-only, zero-permission: samples temperature every interval_ms over a duration_ms window from the ambient temperature sensor when present or the battery temperature otherwise — battery temperature is not air temperature; least-squares slope in °C/min, r2, linearity, trend consistency, max step, half-way time, verdict stable/cooling/heating/fluctuating; no calibration, not for food safety/medical/metrology) |
+| Ambient light watch | 1 | `light_watch` (read-only, zero-permission, non-destructive: `action=status` (default) reads current lux, illuminance band, threshold state, optional proximity raw/maxRange/state and the latest KV event; `action=monitor` samples inside a duration_ms window with a hysteresis + debounce threshold state machine and records became_bright/became_dark/proximity_near/proximity_far events; `action=history` reads recent events from the local light_events KV channel; status waits up to 1500 ms for the first light reading; not a background listener (window max 30 s), sensors are mostly uncalibrated and often saturate in strong light, proximity is near/far only and not converted to centimeters, events are only stored in local KV — no notifications, no automatic actions) |
 | Sensors / health | 4 | `sensor_list/read`, `steps_today/history` |
 | Screen capture / recording (MediaProjection) | 6 | `screen_capture`, `screen_record`, `screen_record_stop`, `screen_record_list`, `screen_record_h264`, `screenshot_quick` |
 | Termux / shell | 4 | `termux_setup`, `shell_exec`, `pkg_install`, `apt_status` |
