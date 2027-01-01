@@ -47,7 +47,7 @@ jobs:
           retention-days: 3
 
   android:
-    name: Android (assembleDebug)
+    name: Android (unit tests + assembleDebug)
     runs-on: ubuntu-latest
     needs: web
     steps:
@@ -64,8 +64,28 @@ jobs:
         with:
           name: web-assets
           path: app/src/main/assets/
+      - name: Verify downloaded web assets
+        run: |
+          test -s app/src/main/assets/web/index.html
+          test -s app/src/main/assets/dbgui/index.html
+          test -s app/src/main/assets/dbgui/sql-wasm.wasm
+      # preBuild depends on buildWeb. The web job already built these assets for
+      # this commit; exclude only that task so Gradle cannot rebuild them here.
+      - name: Run debug unit tests
+        id: unit_tests
+        run: ./gradlew :app:testDebugUnitTest -x :app:buildWeb --no-daemon --stacktrace
+      - name: Upload unit test failure reports
+        if: ${{ !cancelled() && steps.unit_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: ./gradlew :app:assembleDebug -x :app:buildWeb --no-daemon --stacktrace
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
